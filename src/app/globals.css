@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* LOXO palette: navy #0E1E42 · green #1BF07F · teal #0AAAAC · pink #EFC0DA · lavender #DBDBEB */
+  :root {
+    --background: 240 14% 97%;
+    --foreground: 222 65% 16%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 65% 16%;
+    --primary: 148 88% 52%;
+    --primary-foreground: 222 65% 12%;
+    --secondary: 240 26% 89%;
+    --secondary-foreground: 222 65% 16%;
+    --muted: 240 16% 93%;
+    --muted-foreground: 222 18% 42%;
+    --accent: 181 45% 90%;
+    --accent-foreground: 222 65% 16%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 210 20% 98%;
+    --border: 240 12% 88%;
+    --input: 240 12% 85%;
+    --ring: 181 89% 35%;
+    --radius: 0.75rem;
+  }
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
