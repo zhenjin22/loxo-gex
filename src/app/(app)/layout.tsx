@@ -56,11 +56,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-40 border-b bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
+        <div className="mx-auto flex min-h-14 max-w-7xl items-center gap-4 px-4 py-2">
           <Link href="/" className="shrink-0">
             <LoxoWordmark />
           </Link>
-          <nav className="no-scrollbar flex flex-1 items-center gap-0.5 overflow-x-auto text-sm">
+          {/* scrolls on phones, wraps from md up — with 11 entries a single
+              clipped row would hide Admin behind an invisible scrollbar */}
+          <nav className="no-scrollbar flex flex-1 items-center gap-0.5 overflow-x-auto text-sm md:flex-wrap md:gap-y-1 md:overflow-x-visible">
             {nav.map((n) => (
               <Link
                 key={n.href}

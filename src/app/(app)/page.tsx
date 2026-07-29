@@ -48,7 +48,7 @@ export default async function HomePage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">My open items</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link href="/purchases/new">
             <Button>
               <Plus className="h-4 w-4" /> New purchase
