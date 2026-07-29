@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { PasswordForm } from "./password-form";
+import { IbanForm } from "./iban-form";
 
 export default async function AccountPage() {
   const supabase = createClient();
@@ -11,7 +12,7 @@ export default async function AccountPage() {
   if (!user) redirect("/login");
   const { data: profile } = await supabase
     .from("profiles")
-    .select("full_name, role")
+    .select("full_name, role, payment_iban")
     .eq("id", user.id)
     .single();
 
@@ -27,6 +28,15 @@ export default async function AccountPage() {
         </CardHeader>
         <CardContent>
           <PasswordForm />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Payout account</CardTitle>
+          <CardDescription>Where your expense reimbursements are paid.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <IbanForm iban={(profile as any)?.payment_iban ?? ""} />
         </CardContent>
       </Card>
     </div>

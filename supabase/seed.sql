@@ -16,7 +16,11 @@ insert into expense_types (name, account_code, vat_default, module) values
   ('Marketing',               '6600', 8.1, 'both'),
   ('Training',                '6580', 8.1, 'both'),
   ('Lodging',                 '6640', 3.8, 'card'),
-  ('Books & media',           '6580', 2.6, 'both')
+  ('Books & media',           '6580', 2.6, 'both'),
+  -- categories from the employee expense note
+  ('Flights',                 '6640', 0,   'both'),   -- cross-border air transport is zero-rated
+  ('Ground transport',        '6640', 8.1, 'both'),
+  ('Private car mileage',     '6200', 0,   'both')
 on conflict (name) do nothing;
 
 -- Cost centers
@@ -26,7 +30,10 @@ insert into cost_centers (code, name) values
   ('SAL', 'Sales')
 on conflict (code) do nothing;
 
--- Settings: asset capitalization threshold CHF 1'000
+-- Settings: asset capitalization threshold CHF 1'000; expense-claim approval
+-- threshold CHF 200; private-car mileage rate CHF 0.70/km
 insert into settings (key, value) values
-  ('asset_cap_threshold_cents', '100000'::jsonb)
+  ('asset_cap_threshold_cents',              '100000'::jsonb),
+  ('reimbursement_approval_threshold_cents', '20000'::jsonb),
+  ('mileage_rate_cents_per_km',              '70'::jsonb)
 on conflict (key) do nothing;

@@ -36,6 +36,21 @@ export function LineStatusBadge({ status }: { status: string }) {
   return <Badge variant="grey">Unmatched</Badge>;
 }
 
+export function ClaimStatusBadge({
+  status,
+  needsApproval,
+}: {
+  status: string;
+  needsApproval?: boolean;
+}) {
+  if (status === "submitted")
+    return <Badge variant="amber">{needsApproval ? "Needs approval" : "To pay"}</Badge>;
+  if (status === "approved") return <Badge variant="default">Approved</Badge>;
+  if (status === "paid") return <Badge variant="green">Paid</Badge>;
+  if (status === "closed") return <Badge variant="secondary">Closed</Badge>;
+  return <Badge variant="grey">Draft</Badge>;
+}
+
 export function PurchaseStatusBadge({ status }: { status: string }) {
   if (status === "paid") return <Badge variant="green">Paid</Badge>;
   if (status === "closed") return <Badge variant="secondary">Closed</Badge>;

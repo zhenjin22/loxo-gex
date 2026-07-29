@@ -5,16 +5,25 @@ import { SignOutButton } from "@/components/sign-out";
 import { LoxoWordmark } from "@/components/logo";
 import { cn } from "@/lib/utils";
 
-type NavItem = { href: string; label: string; group?: "purchase" | "card"; finance?: boolean; admin?: boolean };
+type NavItem = {
+  href: string;
+  label: string;
+  group?: "purchase" | "card" | "expense";
+  finance?: boolean;
+  admin?: boolean;
+};
 
-// Order per company convention; teal = purchase process, pink = credit card process
+// Order per company convention; teal = purchase process, pink = credit card
+// process, lavender = employee expense process. "To pay" serves two processes,
+// so it deliberately carries no process colour.
 const NAV: NavItem[] = [
   { href: "/", label: "Home" },
   { href: "/procedure", label: "Procedure" },
   { href: "/purchases", label: "Purchases", group: "purchase" },
-  { href: "/to-pay", label: "To pay", group: "purchase", finance: true },
+  { href: "/to-pay", label: "To pay", finance: true },
   { href: "/statements", label: "Card statements", group: "card", finance: true },
   { href: "/reconcile", label: "Card lines", group: "card" },
+  { href: "/expenses", label: "Expenses", group: "expense" },
   { href: "/dashboard", label: "Review", finance: true },
   { href: "/close", label: "Month close", finance: true },
   { href: "/exports", label: "Exports", finance: true },
@@ -24,6 +33,7 @@ const NAV: NavItem[] = [
 const groupClass = {
   purchase: "bg-[#0AAAAC]/15 text-[#076e70] hover:bg-[#0AAAAC]/25",
   card: "bg-[#EFC0DA]/50 text-[#a13d78] hover:bg-[#EFC0DA]/80",
+  expense: "bg-[#DBDBEB]/70 text-[#4a4a7a] hover:bg-[#DBDBEB]",
 };
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {

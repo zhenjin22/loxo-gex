@@ -15,8 +15,13 @@ export default async function ClosePage({
   if (!isFinance(profile as Profile)) redirect("/");
 
   const period = searchParams.period ?? new Date().toISOString().slice(0, 7);
+  const monthStart = `${period}-01`;
+  const nextMonth = (() => {
+    const [y, m] = period.split("-").map(Number);
+    return `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01`;
+  })();
 
-  const [{ data: statements }, { data: purchases }] = await Promise.all([
+  const [{ data: statements }, { data: purchases }, { data: claims }] = await Promise.all([
     supabase
       .from("statements")
       .select(
@@ -26,14 +31,16 @@ export default async function ClosePage({
     supabase
       .from("purchases")
       .select("id, vendor_name, amount_gross_cents, currency, status, locked, invoice_date")
-      .gte("invoice_date", `${period}-01`)
-      .lt(
-        "invoice_date",
-        (() => {
-          const [y, m] = period.split("-").map(Number);
-          return `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01`;
-        })()
-      ),
+      .gte("invoice_date", monthStart)
+      .lt("invoice_date", nextMonth),
+    supabase
+      .from("expense_claims")
+      .select(
+        "id, claim_number, title, status, locked, note_date, claimant:profiles!expense_claims_claimant_id_fkey(full_name), lines:expense_claim_lines(amount_chf_cents)"
+      )
+      .gte("note_date", monthStart)
+      .lt("note_date", nextMonth)
+      .neq("status", "draft"),
   ]);
 
   return (
@@ -41,6 +48,7 @@ export default async function ClosePage({
       period={period}
       statements={(statements as any[]) ?? []}
       purchases={(purchases as any[]) ?? []}
+      claims={(claims as any[]) ?? []}
     />
   );
 }

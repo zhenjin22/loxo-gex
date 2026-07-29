@@ -2,7 +2,9 @@
 
 Web app for a ~20-person Swiss SME: external purchasing and company credit card
 reconciliation. Philosophy: light validation, capture at purchase time, control after
-the fact. No approval workflows — finance reviews and locks months after the fact.
+the fact. No approval workflows — finance reviews and locks months after the fact. The one
+deliberate exception is employee expense claims at or above a configurable threshold, which
+need a single approval click by someone other than the claimant.
 
 ## Stack
 
@@ -18,6 +20,7 @@ the fact. No approval workflows — finance reviews and locks months after the f
    - `supabase/migrations/0002_rls.sql` — row level security
    - `supabase/migrations/0003_storage.sql` — private buckets + storage policies
    - `supabase/migrations/0004_vendors.sql` — self-learning vendor directory
+   - `supabase/migrations/0005_reimbursements.sql` — employee expense claims
    - `supabase/seed.sql` — expense types (Swiss PME account codes), cost centers, settings
 
 2. **Environment**: copy `.env.example` to `.env.local` and fill in the project URL,
@@ -32,6 +35,9 @@ the fact. No approval workflows — finance reviews and locks months after the f
 
    Logins: `admin@example.com` / `admin1234`, `erin@example.com` / `erin1234`,
    `sam@example.com` / `sam1234`. Change these immediately for real use.
+
+   Give at least **two** people the finance or admin role: nobody may approve their own
+   expense claim, so a one-person finance team would be stuck on its own claims.
 
 4. **Run**: `npm run dev` → http://localhost:3000
 
@@ -58,6 +64,16 @@ the fact. No approval workflows — finance reviews and locks months after the f
   (VAT pre-filled) + optional cost center; "no receipt" path requires a short
   justification — never blocks. Receipt-first flow suggests lines within ± CHF 0.05
   and ± 5 days.
+- **Expense claims** (everyone): a multi-line expense note replacing the signed Excel —
+  date, purpose with supplier, receipt photo, foreign currency with an exchange rate, or
+  private-car kilometres at the configured rate (no receipt, the route is the record). VAT
+  defaults to 0% and is forced to 0 on foreign lines, since foreign VAT is not reclaimable
+  in Switzerland. Submit → the note lands in finance's payout queue; claims at or above the
+  approval threshold (default CHF 200) need one approval click first, and **nobody can
+  approve their own claim** (enforced by a database constraint). Finance pays one transfer
+  per note using the claim number as the payment reference, so the bank line matches exactly
+  one claim; a payment-list CSV (reference, claimant, IBAN, amount, purpose) supports the
+  e-banking run. Employees maintain their payout IBAN under *My account*.
 - **Month close** (finance): completion per person with copyable nudge list; close
   validates no unmatched lines (explicit override available), locks all lines and
   purchases of the period, stamps `accounting_period`. Reopen is possible and audit-logged.

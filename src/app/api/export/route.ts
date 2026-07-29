@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, isFinance, type Profile } from "@/lib/supabase/server";
-import { collectExport, toCsv } from "@/lib/export";
+import { collectExport, toCsv, type ExportModule } from "@/lib/export";
+
+const MODULES: ExportModule[] = ["purchase", "card", "expense", "combined"];
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +20,12 @@ export async function GET(req: NextRequest) {
   if (!(await authorize())) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const period = req.nextUrl.searchParams.get("period") ?? "";
-  const module = (req.nextUrl.searchParams.get("module") ?? "combined") as
-    | "purchase"
-    | "card"
-    | "combined";
+  // must be validated, not cast: with inclusion gates an unknown value would
+  // silently produce an empty export
+  const rawModule = req.nextUrl.searchParams.get("module") ?? "combined";
+  const module: ExportModule = (MODULES as string[]).includes(rawModule)
+    ? (rawModule as ExportModule)
+    : "combined";
   if (!/^\d{4}-\d{2}$/.test(period))
     return NextResponse.json({ error: "Invalid period" }, { status: 400 });
 

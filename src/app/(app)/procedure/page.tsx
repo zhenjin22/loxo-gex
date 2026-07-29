@@ -211,6 +211,67 @@ function CardChart() {
   );
 }
 
+function ExpenseChart() {
+  return (
+    <svg viewBox="0 0 1000 322" className="w-full" role="img" aria-label="Expense reimbursement flowchart">
+      {arrowDefs}
+      <Lanes
+        width={1000}
+        lanes={[
+          { y: 30, h: 152, label: "EMPLOYEE", color: "#eafcf3" },
+          { y: 186, h: 122, label: "FINANCE", color: "#f0f0f8" },
+        ]}
+      />
+      <Box
+        x={44}
+        y={52}
+        w={236}
+        c={EMP}
+        title="1 · Expense note"
+        sub={["one note, N lines: date, purpose,", "receipt photo, FX or km"]}
+      />
+      <Box
+        x={330}
+        y={52}
+        w={190}
+        h={64}
+        c={EMP}
+        title="2 · Submit"
+        sub={["no more edits"]}
+      />
+      <Box
+        x={330}
+        y={208}
+        w={190}
+        h={64}
+        c={FIN}
+        title="2b · Approve"
+        sub={["≥ threshold, not your own"]}
+      />
+      <Box
+        x={584}
+        y={208}
+        w={236}
+        c={FIN}
+        title="3 · Pay"
+        sub={["copy IBAN + amount + reference,", "one transfer → Mark paid"]}
+      />
+      <Box x={856} y={208} w={120} c={FIN} title="4 · Close" sub={["& export"]} />
+
+      {arrow("M 280 84 H 324")}
+      <Chip x={286} y={116} label="draft" c={GREY} />
+      {arrow("M 425 116 V 202")}
+      <Chip x={432} y={144} label="≥ CHF 200" c={AMBER} />
+      {arrow("M 520 84 H 640 V 202")}
+      <Chip x={540} y={56} label="< threshold → straight to pay" c={GREEN} />
+      {arrow("M 520 240 H 578")}
+      <Chip x={524} y={176} label="approved" c={GREEN} />
+      {arrow("M 820 246 H 850")}
+      <Chip x={800} y={218} label="paid 🔒" c={GREY} />
+    </svg>
+  );
+}
+
 function Example({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="rounded-md border-l-4 border-l-primary bg-muted/40 p-4 text-sm">
@@ -226,13 +287,18 @@ const DASH = <span className="text-muted-foreground">—</span>;
 export default function ProcedurePage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div>
+      <div className="space-y-1">
         <h1 className="text-2xl font-semibold">Procedure</h1>
         <p className="text-sm text-muted-foreground">
-          Two processes, no approval workflows: capture at purchase time, finance controls after
-          the fact. Roles: <span className="font-medium text-emerald-600">employee</span> ·{" "}
+          Three processes: capture at purchase time, finance controls after the fact. Roles:{" "}
+          <span className="font-medium text-emerald-600">employee</span> ·{" "}
           <span className="font-medium text-indigo-400">finance</span> · admin (= finance +
           configuration).
+        </p>
+        <p className="text-sm text-muted-foreground">
+          No approval workflows anywhere, with one deliberate exception: an expense claim at or
+          above the threshold (default CHF 200) needs one approval click, because that money leaves
+          the company on an employee&apos;s word alone.
         </p>
       </div>
 
@@ -328,6 +394,62 @@ export default function ProcedurePage() {
         </CardContent>
       </Card>
 
+      {/* ---------- Process 3 ---------- */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Process 3 — Employee expense reimbursement</CardTitle>
+          <CardDescription>
+            You paid out of your own pocket; the company pays you back by bank transfer. Replaces
+            the signed Excel expense note.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="overflow-x-auto">
+            <div className="min-w-[760px]">
+              <ExpenseChart />
+            </div>
+          </div>
+          <ol className="list-decimal space-y-1 pl-5 text-sm">
+            <li>
+              <b>Anyone</b> creates an expense note and adds a line per expense — date, purpose with
+              supplier, amount and receipt photo. Foreign currency takes an exchange rate; private
+              car takes kilometres instead of a receipt. Status{" "}
+              <Badge variant="grey">Draft</Badge>
+            </li>
+            <li>
+              <b>Submit</b> when the note is complete. Every line needs an expense type, and a
+              receipt or a one-line reason. The note can no longer be edited — ask finance to send
+              it back if something is wrong.
+            </li>
+            <li>
+              <b>Finance</b> pays from <i>To pay → Employee expenses</i>: copy IBAN, amount and the
+              reference, make <b>one</b> transfer for the whole note, click <i>Mark paid</i>. Notes
+              at or above the threshold show <b>Approve</b> first — and nobody can approve their own.
+            </li>
+            <li>
+              <b>Finance</b> closes the month (the note books in its <i>note date</i> month) and
+              exports. Each line becomes one CSV row, all sharing the claim number, so the debits sum
+              exactly to the transfer.
+            </li>
+          </ol>
+          <Example title="Example — Sam's Paris trip">
+            Sam pays a Paris hotel EUR 180 by private card, a CHF 45 train ticket, and drives 80 km
+            to the airport. One note, three lines: the hotel at rate 0.945 → CHF 170.10 with VAT left
+            at 0% (French TVA isn&apos;t reclaimable in Switzerland), the train at 8.1%, and the
+            mileage at CHF 0.70/km → CHF 56.00. Total CHF 271.10 → above CHF 200, so a colleague in
+            finance approves. Finance transfers CHF 271.10 to Sam&apos;s IBAN with reference
+            EXP-202607-0007; the bank line matches that one claim, and the accountant gets three
+            rows (6640 / 6640 / 6200) that add up to it.
+          </Example>
+          <p className="text-sm text-muted-foreground">
+            The Excel&apos;s <i>Employee signature</i> and <i>Employer signature</i> boxes are
+            replaced by the audit trail: <b>Submit</b> records who and when, <b>Approve</b> records a
+            different person and when, and neither can be forged — the database itself rejects
+            approving your own claim.
+          </p>
+        </CardContent>
+      </Card>
+
       {/* ---------- Permissions matrix ---------- */}
       <Card>
         <CardHeader>
@@ -354,9 +476,14 @@ export default function ProcedurePage() {
                   ["Claim an unclaimed card line (“this was me”)", 1, 1, 1],
                   ["Reconcile / no-receipt own lines", 1, 1, 1],
                   ["Assign a card line to a person", "holder*", 1, 1],
+                  ["Create expense claims, add lines", 1, 1, 1],
+                  ["See expense claims", "own", "all", "all"],
+                  ["Approve claims ≥ threshold", 0, "not own", "not own"],
+                  ["Mark claims paid, payment list CSV", 0, 1, 1],
                   ["Close / reopen month, unlock rows", 0, 1, 1],
                   ["Exports (CSV, ZIP), review dashboard", 0, 1, 1],
                   ["Users, cards, expense types, cost centers, settings", 0, 0, 1],
+                  ["Set approval threshold / mileage rate", 0, 0, 1],
                 ] as [string, any, any, any][]
               ).map(([action, e, f, a]) => (
                 <TR key={action}>

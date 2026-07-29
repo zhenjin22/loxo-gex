@@ -34,14 +34,26 @@ type Purchase = {
   locked: boolean;
 };
 
+type Claim = {
+  id: string;
+  claim_number: string;
+  title: string;
+  status: string;
+  locked: boolean;
+  claimant: { full_name: string } | null;
+  lines: { amount_chf_cents: number }[];
+};
+
 export function CloseClient({
   period,
   statements,
   purchases,
+  claims,
 }: {
   period: string;
   statements: Stmt[];
   purchases: Purchase[];
+  claims: Claim[];
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -50,6 +62,7 @@ export function CloseClient({
   const allLines = statements.flatMap((s) => s.lines);
   const unmatched = allLines.filter((l) => l.status === "unmatched");
   const openPurchases = purchases.filter((p) => p.status === "open");
+  const unpaidClaims = claims.filter((c) => c.status !== "paid" && c.status !== "closed");
   const allClosed = statements.length > 0 && statements.every((s) => s.status === "closed");
 
   // completion per spender across the period + stragglers
@@ -166,6 +179,13 @@ export function CloseClient({
               <p className="pt-2 text-sm text-amber-700">
                 Note: {openPurchases.length} purchase(s) of {period} are still unpaid; they will be
                 locked but stay “open” until paid after unlock.
+              </p>
+            )}
+            {unpaidClaims.length > 0 && (
+              <p className="pt-2 text-sm text-amber-700">
+                Note: {unpaidClaims.length} expense claim(s) of {period} are not yet paid; they will
+                be locked and stamped, and flip to “closed” automatically when finance marks them
+                paid.
               </p>
             )}
           </CardContent>

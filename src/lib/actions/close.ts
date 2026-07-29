@@ -60,9 +60,29 @@ export async function closeMonth(period: string, override: boolean) {
       .eq("status", "paid");
     if (cErr) return { error: cErr.message };
 
+    // expense claims of the period (by note date): lock + stamp, then paid -> closed.
+    // Drafts are excluded: a draft is not an accounting document yet, and locking
+    // it would trap the employee out of their own unfinished note.
+    const { error: ecErr } = await supabase
+      .from("expense_claims")
+      .update({ locked: true, accounting_period: period })
+      .gte("note_date", monthStart)
+      .lt("note_date", nextMonth)
+      .neq("status", "draft");
+    if (ecErr) return { error: ecErr.message };
+
+    const { error: ecCloseErr } = await supabase
+      .from("expense_claims")
+      .update({ status: "closed" })
+      .eq("accounting_period", period)
+      .eq("status", "paid");
+    if (ecCloseErr) return { error: ecCloseErr.message };
+
     revalidatePath("/close");
     revalidatePath("/reconcile");
     revalidatePath("/purchases");
+    revalidatePath("/expenses");
+    revalidatePath("/to-pay");
     revalidatePath("/exports");
     return { closed_statements: stmtIds.length };
   } catch (e: any) {
@@ -89,8 +109,13 @@ export async function reopenMonth(period: string) {
       .from("purchases")
       .update({ locked: false, accounting_period: null })
       .eq("accounting_period", period);
+    await supabase
+      .from("expense_claims")
+      .update({ locked: false, accounting_period: null })
+      .eq("accounting_period", period);
 
     revalidatePath("/close");
+    revalidatePath("/expenses");
     return {};
   } catch (e: any) {
     return { error: e.message };

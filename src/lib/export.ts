@@ -34,13 +34,18 @@ function sanitize(s: string) {
 
 const SIGNED_URL_TTL = 30 * 24 * 3600; // 30 days
 
+export type ExportModule = "purchase" | "card" | "expense" | "combined";
+
 export async function collectExport(
   period: string,
-  module: "purchase" | "card" | "combined"
+  module: ExportModule
 ): Promise<{ rows: ExportRow[]; docs: ExportDoc[] }> {
   const admin = createAdminClient();
   const rows: ExportRow[] = [];
   const docs: ExportDoc[] = [];
+  // inclusion, not negation: `module !== "card"` only worked while there were two modules
+  const want = (part: "purchase" | "card" | "expense") =>
+    module === "combined" || module === part;
 
   async function link(bucket: "invoices" | "receipts", path: string | null) {
     if (!path) return "";
@@ -48,7 +53,7 @@ export async function collectExport(
     return data?.signedUrl ?? "";
   }
 
-  if (module !== "card") {
+  if (want("purchase")) {
     const { data: purchases } = await admin
       .from("purchases")
       .select(
@@ -83,7 +88,7 @@ export async function collectExport(
     }
   }
 
-  if (module !== "purchase") {
+  if (want("card")) {
     const { data: statements } = await admin
       .from("statements")
       .select("id, card:cards(label)")
@@ -122,6 +127,59 @@ export async function collectExport(
             bucket: "receipts",
             path: l.receipt_file_path,
             zipName: `${period}_${sanitize(l.description)}_${fr(gross)}.${ext}`,
+          });
+        }
+      }
+    }
+  }
+
+  if (want("expense")) {
+    // One row per claim LINE, all sharing document_no = claim_number, so the
+    // accountant books Dr each expense account / Cr the employee payable and the
+    // rows sum exactly to the single bank transfer.
+    const { data: claims } = await admin
+      .from("expense_claims")
+      .select(
+        "id, claim_number, note_date, paid_at, cost_center:cost_centers(code), " +
+          "claimant:profiles!expense_claims_claimant_id_fkey(full_name), " +
+          "lines:expense_claim_lines(*, expense_type:expense_types(account_code), cost_center:cost_centers(code))"
+      )
+      .eq("accounting_period", period)
+      .order("note_date");
+
+    for (const c of (claims as any[]) ?? []) {
+      for (const l of c.lines ?? []) {
+        const gross = l.amount_chf_cents;
+        const vat = l.amount_vat_cents ?? 0;
+        // Books are in CHF: always emit the CHF figure and keep the FX / mileage
+        // trail in the description, leaving the 13-column contract untouched.
+        const desc =
+          l.line_kind === "mileage"
+            ? `${l.description} — ${l.distance_km} km @ ${fr(l.mileage_rate_cents_per_km)}/km`
+            : String(l.currency).trim() !== "CHF"
+            ? `${l.description} — ${String(l.currency).trim()} ${fr(l.amount_cents)} @ ${l.fx_rate}`
+            : l.description;
+        rows.push({
+          date: l.expense_date,
+          document_no: c.claim_number,
+          vendor_or_description: desc,
+          account_code: l.expense_type?.account_code ?? "",
+          cost_center: l.cost_center?.code ?? c.cost_center?.code ?? "",
+          currency: "CHF",
+          amount_net: fr(gross - vat),
+          vat_rate: String(l.vat_rate),
+          vat_amount: fr(vat),
+          amount_gross: fr(gross),
+          person: c.claimant?.full_name ?? "",
+          paid_at: c.paid_at ? String(c.paid_at).slice(0, 10) : "",
+          file_link: await link("receipts", l.receipt_file_path),
+        });
+        if (l.receipt_file_path) {
+          const ext = l.receipt_file_path.split(".").pop() ?? "pdf";
+          docs.push({
+            bucket: "receipts",
+            path: l.receipt_file_path,
+            zipName: `${period}_${c.claim_number}_${sanitize(l.description)}_${fr(gross)}.${ext}`,
           });
         }
       }

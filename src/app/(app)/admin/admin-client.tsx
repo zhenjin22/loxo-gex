@@ -677,28 +677,72 @@ function SettingsTab({
   settings: { key: string; value: unknown }[];
   done: (r: any) => void;
 }) {
-  const current = Number(settings.find((s) => s.key === "asset_cap_threshold_cents")?.value ?? 100000);
-  const [value, setValue] = useState(centsToInput(current));
+  const read = (key: string, fallback: number) =>
+    Number(settings.find((s) => s.key === key)?.value ?? fallback);
+
+  const currentAsset = read("asset_cap_threshold_cents", 100000);
+  const currentThreshold = read("reimbursement_approval_threshold_cents", 20000);
+  const currentMileage = read("mileage_rate_cents_per_km", 70);
+
+  const [asset, setAsset] = useState(centsToInput(currentAsset));
+  const [threshold, setThreshold] = useState(centsToInput(currentThreshold));
+  const [mileage, setMileage] = useState(centsToInput(currentMileage));
   const [busy, setBusy] = useState(false);
+
+  const valid =
+    parseAmountToCents(asset) != null &&
+    parseAmountToCents(threshold) != null &&
+    parseAmountToCents(mileage) != null;
 
   return (
     <Card>
       <CardContent className="space-y-4 pt-6">
         <div className="max-w-sm space-y-1.5">
           <Label>Asset capitalization threshold (CHF)</Label>
-          <Input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} />
+          <Input inputMode="decimal" value={asset} onChange={(e) => setAsset(e.target.value)} />
           <p className="text-xs text-muted-foreground">
             Asset purchases at or above this gross amount require a description and useful life,
-            and appear in the fixed-asset register. Currently {formatCents(current, "CHF")}.
+            and appear in the fixed-asset register. Currently {formatCents(currentAsset, "CHF")}.
+          </p>
+        </div>
+        <div className="max-w-sm space-y-1.5">
+          <Label>Reimbursement approval threshold (CHF)</Label>
+          <Input
+            inputMode="decimal"
+            value={threshold}
+            onChange={(e) => setThreshold(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            Expense claims at or above this total need an explicit approval click — by someone other
+            than the claimant — before they can be paid. Currently{" "}
+            {formatCents(currentThreshold, "CHF")}.
+          </p>
+        </div>
+        <div className="max-w-sm space-y-1.5">
+          <Label>Private-car mileage rate (CHF per km)</Label>
+          <Input inputMode="decimal" value={mileage} onChange={(e) => setMileage(e.target.value)} />
+          <p className="text-xs text-muted-foreground">
+            Applied to new mileage lines; existing lines keep the rate they were entered with.
+            Currently {formatCents(currentMileage, "CHF")}/km.
           </p>
         </div>
         <Button
-          disabled={busy || parseAmountToCents(value) == null}
+          disabled={busy || !valid}
           onClick={async () => {
             setBusy(true);
-            const res = await saveSetting("asset_cap_threshold_cents", parseAmountToCents(value));
+            for (const [key, val] of [
+              ["asset_cap_threshold_cents", asset],
+              ["reimbursement_approval_threshold_cents", threshold],
+              ["mileage_rate_cents_per_km", mileage],
+            ] as const) {
+              const res = await saveSetting(key, parseAmountToCents(val));
+              if (res.error) {
+                setBusy(false);
+                return done(res);
+              }
+            }
             setBusy(false);
-            done(res);
+            done({});
           }}
         >
           {busy ? "Saving…" : "Save settings"}
