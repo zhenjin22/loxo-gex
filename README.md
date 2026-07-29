@@ -21,6 +21,7 @@ need a single approval click by someone other than the claimant.
    - `supabase/migrations/0003_storage.sql` — private buckets + storage policies
    - `supabase/migrations/0004_vendors.sql` — self-learning vendor directory
    - `supabase/migrations/0005_reimbursements.sql` — employee expense claims
+   - `supabase/migrations/0006_card_line_privacy.sql` — card lines private to the cardholder
    - `supabase/seed.sql` — expense types (Swiss PME account codes), cost centers, settings
 
 2. **Environment**: copy `.env.example` to `.env.local` and fill in the project URL,
@@ -59,9 +60,11 @@ need a single approval click by someone other than the claimant.
   with invoice link and copyable IBAN/QR-ref, single and bulk "mark paid".
 - **Statements** (finance): CSV import with column mapper (preview of first 5 rows,
   debit-sign toggle, mapping saved per card), duplicate warning on date+amount+description.
-- **Reconcile** (everyone): my lines + unclaimed lines across all cards ("This was me"
-  claim), cardholder/finance can assign; reconcile = receipt upload + expense type
-  (VAT pre-filled) + optional cost center; "no receipt" path requires a short
+- **Reconcile** (everyone): card lines are **private to the cardholder** — imported lines
+  land on the holder, and only they, finance and admin can see them. If a colleague made
+  the purchase, the holder either collects the receipt or assigns that single line to them
+  (the only way it becomes visible to that person). Reconcile = receipt upload + expense
+  type (VAT pre-filled) + optional cost center; the "no receipt" path requires a short
   justification — never blocks. Receipt-first flow suggests lines within ± CHF 0.05
   and ± 5 days.
 - **Expense claims** (everyone): a multi-line expense note replacing the signed Excel —

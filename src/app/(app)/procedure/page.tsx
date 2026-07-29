@@ -176,8 +176,8 @@ function CardChart() {
         y={200}
         w={230}
         c={EMP}
-        title="2 · Claim or assign"
-        sub={["“This was me” — any employee;", "cardholder / finance can assign"]}
+        title="2 · Cardholder owns it"
+        sub={["lines land on the holder;", "assign to a colleague if needed"]}
       />
       <Box
         x={614}
@@ -364,12 +364,14 @@ export default function ProcedurePage() {
           </div>
           <ol className="list-decimal space-y-1 pl-5 text-sm">
             <li>
-              <b>Finance</b> imports the bank&apos;s CSV per card and month. Lines start as{" "}
-              <Badge variant="grey">Unmatched</Badge>
+              <b>Finance</b> imports the bank&apos;s CSV per card and month. Every line lands on
+              that card&apos;s holder as <Badge variant="grey">Unmatched</Badge>
             </li>
             <li>
-              <b>Any employee</b> claims a line (“This was me”) — including on someone else&apos;s
-              card. The cardholder or finance can also assign a line to a person.
+              <b>Only the cardholder</b> sees their card&apos;s lines — nobody else in the company
+              does, apart from finance and admin. If a colleague made the purchase, the holder
+              either collects the receipt from them, or assigns that single line to them so they
+              upload it themselves.
             </li>
             <li>
               <b>The spender</b> reconciles: receipt photo + expense type (VAT pre-filled) →{" "}
@@ -383,13 +385,14 @@ export default function ProcedurePage() {
               closes the month (override possible), exports CSV + receipts ZIP.
             </li>
           </ol>
-          <Example title="Example — Sam books a hotel on Alex's card">
-            Sam (employee) books a Zurich hotel online with Alex&apos;s card because their own card
-            has no limit left. Next month finance imports Alex&apos;s statement — the CHF 240 line sits
-            there unmatched, and it isn&apos;t Alex&apos;s expense. Sam opens <i>Card lines →
-            Unclaimed</i>, taps “This was me”, photographs the hotel receipt, picks{" "}
-            <i>Lodging</i> (3.8% VAT pre-filled) → matched, green. Alex did nothing; finance
-            chased nobody.
+          <Example title="Example — a colleague books a hotel on Lara's card">
+            A colleague books a Zurich hotel online with Lara&apos;s card, because their own card has
+            no limit left. Next month finance imports Lara&apos;s statement and the CHF 240 line
+            appears on <i>her</i> Card lines — only she, finance and admin can see it. Lara has two
+            ways to close it: collect the receipt from the colleague and upload it herself, or use{" "}
+            <i>Assign to…</i> to hand that one line over, which is the only thing that makes it
+            visible to them. Either way it ends up matched under <i>Lodging</i> (3.8% VAT
+            pre-filled), and finance chased nobody.
           </Example>
         </CardContent>
       </Card>
@@ -473,7 +476,7 @@ export default function ProcedurePage() {
                   ["See purchases", "own", "all", "all"],
                   ["To-Pay queue, mark paid", 0, 1, 1],
                   ["Import card statements", 0, 1, 1],
-                  ["Claim an unclaimed card line (“this was me”)", 1, 1, 1],
+                  ["See a card's lines", "holder*", "all", "all"],
                   ["Reconcile / no-receipt own lines", 1, 1, 1],
                   ["Assign a card line to a person", "holder*", 1, 1],
                   ["Create expense claims, add lines", 1, 1, 1],

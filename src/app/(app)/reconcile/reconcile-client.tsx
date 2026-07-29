@@ -86,7 +86,14 @@ export function ReconcileClient({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Card lines</h1>
+        <div>
+          <h1 className="text-2xl font-semibold">Card lines</h1>
+          <p className="text-sm text-muted-foreground">
+            {finance
+              ? "All cards. Assign a line to the person who actually spent it if they should upload the receipt."
+              : "Lines on the card you hold. Assign one to a colleague if they should upload the receipt themselves."}
+          </p>
+        </div>
         <Button variant="outline" onClick={() => setReceiptFirst(true)}>
           <Receipt className="h-4 w-4" /> I have a receipt
         </Button>
@@ -96,7 +103,7 @@ export function ReconcileClient({
         {(
           [
             ["mine", `Mine (${mine.filter((l) => l.status === "unmatched").length})`],
-            ["unclaimed", `Unclaimed (${unclaimed.length})`],
+            ["unclaimed", `Unassigned (${unclaimed.length})`],
             ...(finance ? [["all", "All"] as const] : []),
           ] as [string, string][]
         ).map(([key, label]) => (

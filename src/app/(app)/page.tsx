@@ -103,7 +103,8 @@ export default async function HomePage() {
           <CardHeader>
             <CardTitle>Card lines to reconcile</CardTitle>
             <CardDescription>
-              {myLines.length} of yours · {claimable.length} unclaimed across all cards
+              {myLines.length} of yours
+              {claimable.length > 0 && ` · ${claimable.length} unassigned on your card`}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">

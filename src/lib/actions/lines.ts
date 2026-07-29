@@ -9,7 +9,11 @@ function refresh() {
   revalidatePath("/close");
 }
 
-/** "This was me" — claim an unclaimed line. */
+/**
+ * "This was me" — take ownership of a line that has no spender yet.
+ * Since 0006 only the cardholder (or finance) can see such a line, so this is
+ * the edge case of a card with no holder, or a line handed back by finance.
+ */
 export async function claimLine(id: string) {
   try {
     const { supabase, user } = await requireUser();

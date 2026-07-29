@@ -24,6 +24,16 @@ export async function importStatement(input: {
     if (!isFinance(profile)) return { error: "Finance role required" };
     if (input.lines.length === 0) return { error: "No lines to import" };
 
+    // Lines land on the cardholder's plate straight away — they own their card
+    // and reassign to a colleague only if that colleague should upload the
+    // receipt. A card with no holder leaves them unassigned for finance.
+    const { data: card } = await supabase
+      .from("cards")
+      .select("holder_id")
+      .eq("id", input.card_id)
+      .maybeSingle();
+    const holderId = card?.holder_id ?? null;
+
     // one statement per card+period; re-import appends into it
     let statementId: string;
     const { data: existing } = await supabase
@@ -78,7 +88,7 @@ export async function importStatement(input: {
 
     if (rows.length > 0) {
       const { error } = await supabase.from("statement_lines").insert(
-        rows.map((l) => ({ ...l, statement_id: statementId }))
+        rows.map((l) => ({ ...l, statement_id: statementId, spender_id: holderId }))
       );
       if (error) return { error: error.message };
     }
