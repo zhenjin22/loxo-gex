@@ -22,10 +22,12 @@ need a single approval click by someone other than the claimant.
    - `supabase/migrations/0004_vendors.sql` — self-learning vendor directory
    - `supabase/migrations/0005_reimbursements.sql` — employee expense claims
    - `supabase/migrations/0006_card_line_privacy.sql` — card lines private to the cardholder
+   - `supabase/migrations/0007_receipt_inbox.sql` — batch receipt upload + auto-matching
    - `supabase/seed.sql` — expense types (Swiss PME account codes), cost centers, settings
 
 2. **Environment**: copy `.env.example` to `.env.local` and fill in the project URL,
-   anon key, and service role key.
+   anon key, and service role key. Add `ANTHROPIC_API_KEY` to use the receipt inbox —
+   without it, batch upload stores files but cannot read or match them.
 
 3. **Seed users & cards** (1 admin, 2 employees, 3 cards):
 
@@ -67,6 +69,20 @@ need a single approval click by someone other than the claimant.
   type (VAT pre-filled) + optional cost center; the "no receipt" path requires a short
   justification — never blocks. Receipt-first flow suggests lines within ± CHF 0.05
   and ± 5 days.
+- **Receipt inbox** (everyone): drop a whole folder of receipts at once. Each PDF or
+  photo is read by Claude (`claude-opus-5`, structured JSON output) for merchant, date,
+  total, currency, VAT, card last-4 and a suggested expense type, then matched against
+  open card lines. **Amount is a gate, not a score** — a line is only a candidate if the
+  money lines up; date proximity, merchant-name overlap and card last-4 then rank the
+  survivors. A receipt auto-attaches only when one candidate is strong and no runner-up
+  is close, so an ambiguous pair always goes to a human rather than being guessed.
+  **The statement-cutoff case is handled explicitly**: a receipt dated beyond the last
+  imported transaction is *waiting*, not *unmatched*, and every waiting receipt is
+  re-matched automatically when the next statement is imported — matching is pure
+  arithmetic on already-extracted data, so it is instant and free. Unresolved receipts
+  show their age, and each has three closing moves (link by hand, dismiss with a reason,
+  delete) so the inbox cannot silt up. Month close reports both sides: lines without
+  receipts, and receipts without lines.
 - **Expense claims** (everyone): a multi-line expense note replacing the signed Excel —
   date, purpose with supplier, receipt photo, foreign currency with an exchange rate, or
   private-car kilometres at the configured rate (no receipt, the route is the record). VAT

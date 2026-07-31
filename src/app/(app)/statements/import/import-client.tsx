@@ -127,7 +127,12 @@ export function ImportClient({ cards }: { cards: { id: string; label: string; la
     if (res.error) return setError(res.error);
     setResult(
       `Imported ${res.imported} line(s)` +
-        (res.duplicates ? ` · ${res.duplicates} duplicate(s) ${skipDuplicates ? "skipped" : "imported anyway"}` : "")
+        (res.duplicates
+          ? ` · ${res.duplicates} duplicate(s) ${skipDuplicates ? "skipped" : "imported anyway"}`
+          : "") +
+        (res.auto_matched
+          ? ` · ${res.auto_matched} waiting receipt(s) matched automatically`
+          : "")
     );
     setTimeout(() => router.push(`/statements/${res.statement_id}`), 900);
   }

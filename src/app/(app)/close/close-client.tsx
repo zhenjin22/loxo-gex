@@ -44,16 +44,25 @@ type Claim = {
   lines: { amount_chf_cents: number }[];
 };
 
+type StrayReceipt = {
+  id: string;
+  original_filename: string;
+  status: string;
+  extracted: any;
+};
+
 export function CloseClient({
   period,
   statements,
   purchases,
   claims,
+  strayReceipts,
 }: {
   period: string;
   statements: Stmt[];
   purchases: Purchase[];
   claims: Claim[];
+  strayReceipts: StrayReceipt[];
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -179,6 +188,12 @@ export function CloseClient({
               <p className="pt-2 text-sm text-amber-700">
                 Note: {openPurchases.length} purchase(s) of {period} are still unpaid; they will be
                 locked but stay “open” until paid after unlock.
+              </p>
+            )}
+            {strayReceipts.length > 0 && (
+              <p className="pt-2 text-sm text-amber-700">
+                {strayReceipts.length} uploaded receipt(s) never found a card line — see the
+                Receipts inbox. Closing does not resolve them.
               </p>
             )}
             {unpaidClaims.length > 0 && (

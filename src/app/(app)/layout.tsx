@@ -23,6 +23,7 @@ const NAV: NavItem[] = [
   { href: "/to-pay", label: "To pay", finance: true },
   { href: "/statements", label: "Card statements", group: "card", finance: true },
   { href: "/reconcile", label: "Card lines", group: "card" },
+  { href: "/receipts", label: "Receipts", group: "card" },
   { href: "/expenses", label: "Expenses", group: "expense" },
   { href: "/dashboard", label: "Review", finance: true },
   { href: "/close", label: "Month close", finance: true },

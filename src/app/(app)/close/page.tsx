@@ -21,7 +21,8 @@ export default async function ClosePage({
     return `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01`;
   })();
 
-  const [{ data: statements }, { data: purchases }, { data: claims }] = await Promise.all([
+  const [{ data: statements }, { data: purchases }, { data: claims }, { data: strayReceipts }] =
+    await Promise.all([
     supabase
       .from("statements")
       .select(
@@ -41,6 +42,12 @@ export default async function ClosePage({
       .gte("note_date", monthStart)
       .lt("note_date", nextMonth)
       .neq("status", "draft"),
+    // the mirror image of unmatched lines: receipts that never found one
+    supabase
+      .from("receipt_uploads")
+      .select("id, original_filename, extracted, status, uploaded_at")
+      .in("status", ["review", "unmatched", "failed"])
+      .limit(200),
   ]);
 
   return (
@@ -49,6 +56,7 @@ export default async function ClosePage({
       statements={(statements as any[]) ?? []}
       purchases={(purchases as any[]) ?? []}
       claims={(claims as any[]) ?? []}
+      strayReceipts={(strayReceipts as any[]) ?? []}
     />
   );
 }

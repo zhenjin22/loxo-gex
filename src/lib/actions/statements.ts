@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireUser, isFinance } from "@/lib/supabase/server";
+import { rematchOutstanding } from "@/lib/receipt-pipeline";
 
 export type ParsedLine = {
   txn_date: string; // YYYY-MM-DD
@@ -93,12 +94,23 @@ export async function importStatement(input: {
       if (error) return { error: error.message };
     }
 
+    // The cutoff case resolves itself here: receipts uploaded after the last
+    // statement's cutoff have been sitting as "waiting", and the lines they
+    // need have just arrived. Pure matching, no model calls — free and instant.
+    let autoMatched = 0;
+    if (rows.length > 0) {
+      const { matched } = await rematchOutstanding(supabase, user.id);
+      autoMatched = matched;
+    }
+
     revalidatePath("/statements");
     revalidatePath("/reconcile");
+    revalidatePath("/receipts");
     return {
       statement_id: statementId,
       imported: rows.length,
       duplicates: skipped,
+      auto_matched: autoMatched,
     };
   } catch (e: any) {
     return { error: e.message };

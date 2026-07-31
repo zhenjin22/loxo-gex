@@ -374,6 +374,13 @@ export default function ProcedurePage() {
               upload it themselves.
             </li>
             <li>
+              <b>Faster route — the Receipts inbox.</b> Instead of one line at a time, drop a
+              whole folder of receipts. Each is read automatically and attached to the right
+              transaction; only genuinely ambiguous ones ask you to pick. A receipt bought after
+              the statement cutoff simply waits and attaches itself when the next statement is
+              imported — no action, and nothing piles up.
+            </li>
+            <li>
               <b>The spender</b> reconciles: receipt photo + expense type (VAT pre-filled) →{" "}
               <Badge variant="green">Matched</Badge>. Lost the receipt? One-line justification →{" "}
               <Badge variant="amber">No receipt</Badge> — you are never blocked. Tip: got a paper

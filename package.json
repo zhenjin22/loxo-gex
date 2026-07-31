@@ -10,6 +10,7 @@
     "seed:users": "node scripts/seed-users.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.115.0",
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.45.0",
     "clsx": "^2.1.1",
