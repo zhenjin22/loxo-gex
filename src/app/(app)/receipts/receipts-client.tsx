@@ -14,6 +14,7 @@ import {
   type UploadedFile,
 } from "@/lib/actions/receipts";
 import type { CandidateLine } from "@/lib/matching";
+import { filesFromDrop } from "@/lib/file-drop";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
@@ -26,6 +27,7 @@ import {
   ChevronDown,
   ChevronRight,
   FileUp,
+  FolderUp,
   Link2,
   RefreshCw,
   RotateCcw,
@@ -98,6 +100,7 @@ export function ReceiptsClient({
 }) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<"todo" | "waiting" | "done" | "all">("todo");
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -175,7 +178,9 @@ export function ReceiptsClient({
 
   /** Upload → register → read each one. Per-file so progress is real and resumable. */
   async function handleFiles(files: FileList | File[]) {
-    const list = Array.from(files).filter((f) => f.size > 0);
+    // Folders bring .DS_Store and friends along; a directory itself arrives as
+    // a zero-byte entry on browsers without the entries API.
+    const list = Array.from(files).filter((f) => f.size > 0 && !f.name.startsWith("."));
     if (list.length === 0) return;
     setBusy(true);
     setNote(null);
@@ -290,7 +295,11 @@ export function ReceiptsClient({
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
-          if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
+          // Reads the dropped entries synchronously, then walks any folders.
+          void filesFromDrop(e.dataTransfer).then((files) => {
+            if (files.length) handleFiles(files);
+            else setNote("Nothing to read in that drop.");
+          });
         }}
       >
         {progress ? (
@@ -309,6 +318,14 @@ export function ReceiptsClient({
           <>
             Drop PDFs or photos here — a whole folder at once is fine.
             <div className="mt-1 text-xs">JPEG, PNG, WebP or PDF. HEIC needs converting first.</div>
+            <button
+              type="button"
+              className="mt-2 inline-flex items-center gap-1.5 text-sm text-primary"
+              disabled={busy}
+              onClick={() => folderRef.current?.click()}
+            >
+              <FolderUp className="h-4 w-4" /> Select a folder
+            </button>
           </>
         )}
       </div>
@@ -318,6 +335,15 @@ export function ReceiptsClient({
         multiple
         accept="application/pdf,image/*"
         className="hidden"
+        onChange={(e) => e.target.files && handleFiles(e.target.files)}
+      />
+      {/* webkitdirectory is non-standard but is what every browser implements */}
+      <input
+        ref={folderRef}
+        type="file"
+        multiple
+        className="hidden"
+        {...({ webkitdirectory: "", directory: "" } as any)}
         onChange={(e) => e.target.files && handleFiles(e.target.files)}
       />
 

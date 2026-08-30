@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Camera, FileUp } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { dropHasDirectory } from "@/lib/file-drop";
 
 /**
  * Drag-drop + tap-to-browse + mobile camera capture file picker.
@@ -20,6 +21,7 @@ export function FilePick({
   const browseRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   return (
     <div className={className}>
@@ -37,8 +39,16 @@ export function FilePick({
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
+          // A dropped folder arrives as a zero-byte entry named after the
+          // folder — accepting it silently uploads nothing.
+          if (dropHasDirectory(e.dataTransfer)) {
+            return setError("That is a folder. Drop a single file here.");
+          }
           const f = e.dataTransfer.files?.[0];
-          if (f) onFile(f);
+          if (f) {
+            setError(null);
+            onFile(f);
+          }
         }}
       >
         <FileUp className="h-5 w-5" />
@@ -48,6 +58,7 @@ export function FilePick({
           <span>Drop PDF/image here or tap to browse</span>
         )}
       </div>
+      {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
       <button
         type="button"
         className="mt-2 inline-flex items-center gap-1.5 text-sm text-primary sm:hidden"
