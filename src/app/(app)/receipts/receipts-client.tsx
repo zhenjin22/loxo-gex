@@ -28,6 +28,7 @@ import {
   FileUp,
   Link2,
   RefreshCw,
+  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
@@ -118,6 +119,10 @@ export function ReceiptsClient({
     done: receipts.filter((r) => ["matched", "dismissed", "duplicate"].includes(r.status)).length,
   };
 
+  // "failed" is an unreadable file; "pending" is one stranded by an interrupted
+  // batch. Both need the same thing: another read.
+  const retryable = receipts.filter((r) => r.status === "failed" || r.status === "pending");
+
   const shown = receipts.filter((r) =>
     tab === "todo"
       ? NEEDS_YOU.includes(r.status)
@@ -127,6 +132,46 @@ export function ReceiptsClient({
       ? ["matched", "dismissed", "duplicate"].includes(r.status)
       : true
   );
+
+  /**
+   * Read a batch of already-registered receipts, three at a time. Shared by the
+   * upload path and "Retry all" — one file per request, so progress is real and
+   * a failure stops that receipt rather than the batch.
+   */
+  async function processIds(ids: string[]) {
+    if (ids.length === 0) return;
+    setProgress({ done: 0, total: ids.length });
+    // small pool: fast enough for a folder, gentle on the API
+    const queue = [...ids];
+    const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+      while (queue.length) {
+        const id = queue.shift()!;
+        try {
+          await fetch("/api/receipts/process", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ receiptId: id }),
+          });
+        } catch {
+          /* row is left pending and can be retried */
+        }
+        setProgress((p) => (p ? { ...p, done: p.done + 1 } : p));
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  /** Re-read everything unreadable or stranded, so a bad key costs one click. */
+  async function retryAll() {
+    if (retryable.length === 0) return;
+    setBusy(true);
+    setNote(null);
+    await processIds(retryable.map((r) => r.id));
+    setBusy(false);
+    setProgress(null);
+    setNote(`${retryable.length} receipt(s) re-read`);
+    router.refresh();
+  }
 
   /** Upload → register → read each one. Per-file so progress is real and resumable. */
   async function handleFiles(files: FileList | File[]) {
@@ -170,27 +215,7 @@ export function ReceiptsClient({
     }
 
     const ids = res.ids ?? [];
-    if (ids.length > 0) {
-      setProgress({ done: 0, total: ids.length });
-      // small pool: fast enough for a folder, gentle on the API
-      const queue = [...ids];
-      const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
-        while (queue.length) {
-          const id = queue.shift()!;
-          try {
-            await fetch("/api/receipts/process", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ receiptId: id }),
-            });
-          } catch {
-            /* row is left pending and can be retried */
-          }
-          setProgress((p) => (p ? { ...p, done: p.done + 1 } : p));
-        }
-      });
-      await Promise.all(workers);
-    }
+    await processIds(ids);
 
     setBusy(false);
     setProgress(null);
@@ -223,6 +248,11 @@ export function ReceiptsClient({
           </p>
         </div>
         <div className="flex gap-2">
+          {retryable.length > 0 && (
+            <Button variant="outline" disabled={busy} onClick={retryAll}>
+              <RotateCcw className="h-4 w-4" /> Retry all ({retryable.length})
+            </Button>
+          )}
           <Button
             variant="outline"
             disabled={busy}
