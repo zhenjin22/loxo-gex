@@ -91,7 +91,12 @@ export async function extractReceipt(input: {
     };
   }
 
-  const client = new Anthropic();
+  // Identity-linked API keys must name the workspace the request acts in;
+  // plain workspace keys ignore the header, so it is safe to always send when set.
+  const workspaceId = process.env.ANTHROPIC_WORKSPACE_ID;
+  const client = new Anthropic(
+    workspaceId ? { defaultHeaders: { "anthropic-workspace-id": workspaceId } } : {}
+  );
   const base64 = input.bytes.toString("base64");
 
   const documentBlock = isPdf

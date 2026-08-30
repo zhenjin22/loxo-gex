@@ -379,7 +379,7 @@ export function ReceiptsClient({
                         <Link2 className="h-3.5 w-3.5" /> Link
                       </Button>
                     )}
-                    {r.status === "failed" && (
+                    {(r.status === "failed" || r.status === "pending") && (
                       <Button
                         size="sm"
                         variant="outline"

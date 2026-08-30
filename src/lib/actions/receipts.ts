@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/supabase/server";
-import { rematchOutstanding, openLines } from "@/lib/receipt-pipeline";
+import { rematchOutstanding, openLines, processReceipt } from "@/lib/receipt-pipeline";
 
 function refresh() {
   revalidatePath("/receipts");
@@ -167,17 +167,18 @@ export async function dismissReceipt(receiptId: string, reason: string) {
   }
 }
 
-/** Put a failed receipt back in the queue for another read. */
+/**
+ * Re-read one receipt. This actually re-runs extraction — setting the row back
+ * to "pending" only parks it, since nothing sweeps pending rows. The previous
+ * error stays on the row until the new attempt overwrites it, so a failed retry
+ * never leaves the user staring at a blank reason.
+ */
 export async function retryReceipt(receiptId: string) {
   try {
-    const { supabase } = await requireUser();
-    const { error } = await supabase
-      .from("receipt_uploads")
-      .update({ status: "pending", error: null })
-      .eq("id", receiptId);
-    if (error) return { error: error.message };
+    const { supabase, user } = await requireUser();
+    const result = await processReceipt(supabase, receiptId, user.id);
     refresh();
-    return {};
+    return result.error ? { error: result.error } : {};
   } catch (e: any) {
     return { error: e.message };
   }
