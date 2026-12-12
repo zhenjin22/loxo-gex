@@ -46,3 +46,6 @@ on conflict do nothing;
 insert into settings (key, value) values
   ('capitalisation_accounts', '{"asset": "1740", "income": "3611"}'::jsonb)
 on conflict (key) do nothing;
+
+-- card booking rules by issuer category (see 0011_card_statements.sql)
+select public.seed_card_account_rules('SA');

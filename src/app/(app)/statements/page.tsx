@@ -23,11 +23,16 @@ export default async function StatementsPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Card statements</h1>
-        <Link href="/statements/import">
-          <Button>
-            <Upload className="h-4 w-4" /> Import CSV
-          </Button>
-        </Link>
+        <div className="flex gap-2">
+          <Link href="/statements/pdf">
+            <Button>
+              <Upload className="h-4 w-4" /> Statement PDF
+            </Button>
+          </Link>
+          <Link href="/statements/import">
+            <Button variant="outline">Import CSV</Button>
+          </Link>
+        </div>
       </div>
       <Table>
         <THead>

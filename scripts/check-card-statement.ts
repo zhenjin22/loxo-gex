@@ -1,0 +1,139 @@
+// Offline checks for the card statement logic:  npx tsx scripts/check-card-statement.ts
+// Fixture: card 9062 as printed on the BEKB/Viseca statement of 23.10.2026.
+import assert from "node:assert/strict";
+import {
+  checkStatement,
+  chooseAccount,
+  merchantKey,
+  buildCardEntry,
+  type ReadStatement,
+  type ReadLine,
+  type AccountRule,
+  type BookableLine,
+} from "../src/lib/card-statement";
+
+const L = (
+  txn_date: string,
+  merchant: string,
+  country: string,
+  category: string | null,
+  amount: number,
+  fx?: { cur: string; orig: number; rate: number; fee: number }
+): ReadLine => ({
+  txn_date,
+  value_date: null,
+  merchant,
+  country,
+  category,
+  orig_currency: fx?.cur ?? null,
+  orig_amount: fx?.orig ?? null,
+  fx_rate: fx?.rate ?? null,
+  fee: fx?.fee ?? 0,
+  amount,
+  detail: null,
+});
+
+const card9062: ReadLine[] = [
+  L("2026-09-23", "GITHUB, INC., SAN FRANCISCO", "US", "Services IT, programmation", 115.4, { cur: "USD", orig: 136.0, rate: 0.84021312, fee: 1.15 }),
+  L("2026-09-26", "ANTHROPIC* CLAUDE TEAM, DUBLIN 4", "IE", "Logiciels informatiques", 184.7, { cur: "USD", orig: 216.2, rate: 0.84583408, fee: 1.85 }),
+  L("2026-09-28", "infomaniak.com, INTERNET", "CH", "Réseaux/services informatiques", 82.4),
+  L("2026-10-04", "BKG*HOTEL AT BOOKING.C, (888)850-3958", "NL", "Agences de voyage", 251.0),
+  L("2026-10-04", "EASYJETKDH7K8G, FRANKFURT", "DE", "Compagnies aériennes", 200.9, { cur: "EUR", orig: 206.12, rate: 0.96490216, fee: 2.0 }),
+  L("2026-10-04", "OMIO, BERLIN ALEMAN", "DE", "Agences de voyage", 89.6, { cur: "EUR", orig: 91.94, rate: 0.96490216, fee: 0.9 }),
+  L("2026-10-05", "CAKE.COM, ZUG", "CH", "Logiciels informatiques", 136.0),
+  L("2026-10-07", "ANTHROPIC* CLAUDE TEAM, DUBLIN 4", "IE", "Logiciels informatiques", 14.8, { cur: "USD", orig: 17.26, rate: 0.84764233, fee: 0.15 }),
+  L("2026-10-08", "SNBRU AIR8223066445834, BASEL", "CH", "Compagnies aériennes", 338.65),
+  L("2026-10-10", "BKG.HOTEL AT BOOKING.C, (888)850-3958", "NL", "Agences de voyage", 252.8, { cur: "EUR", orig: 263.25, rate: 0.95086204, fee: 2.5 }),
+  L("2026-10-11", "VISUAL PARADIGM, 1802, LAFORD", "HK", "Logiciels informatiques", 5.15, { cur: "USD", orig: 6.0, rate: 0.85093008, fee: 0.05 }),
+  L("2026-10-10", "OMIO CHF, BERLIN ALEMAN", "DE", "Agences de voyage", 28.6),
+  L("2026-10-14", "infomaniak.com, INTERNET", "CH", "Réseaux/services informatiques", 13.1),
+  L("2026-10-13", "MICROSOFT SCHWEIZ GMBH, WALLISELLEN", "CH", "Ordinateurs et logiciels", 61.6),
+];
+
+const statement: ReadStatement = {
+  statement_date: "2026-10-23",
+  card_account: "1107 5670 7063 2789",
+  previous_balance: 7678.7,
+  payments: 7678.7,
+  statement_total: 1774.7,
+  cards: [{ last4: "9062", holder_name: "Claudio Panizza", card_total: 1774.7, lines: card9062 }],
+};
+
+// 1. A correct reading passes every check.
+const good = checkStatement(statement);
+assert.ok(good.ok, JSON.stringify(good.checks));
+assert.deepEqual(good.warnings, [], "fx and fee lines should reconcile");
+
+// 2. One missing line breaks the card total and the statement total.
+const missing = checkStatement({ ...statement, cards: [{ ...statement.cards[0], lines: card9062.slice(1) }] });
+assert.equal(missing.ok, false);
+assert.equal(missing.checks.filter((c) => !c.ok).length, 1, "card check fails; statement check uses printed card total");
+assert.equal(missing.checks[0].read_cents, 177470 - 11540);
+
+// 3. A misread digit in a printed total fails the statement check.
+assert.equal(checkStatement({ ...statement, statement_total: 1774.0 }).ok, false);
+
+// 4. A misread fx amount is a warning, not a block.
+const fxBad = checkStatement({
+  ...statement,
+  cards: [{ ...statement.cards[0], lines: card9062.map((l, i) => (i === 0 ? { ...l, orig_amount: 163.0 } : l)) }],
+});
+assert.ok(fxBad.ok);
+assert.equal(fxBad.warnings.length, 1);
+
+// 5. Merchant keys are stable across months.
+assert.equal(merchantKey("GODADDY#7036819781, AMSTERDAM NL"), "godaddy");
+assert.equal(merchantKey("GODADDY#4208304534, AMSTERDAM"), "godaddy");
+assert.equal(merchantKey("ANTHROPIC* CLAUDE TEAM, DUBLIN 4 IE"), "anthropic claude team");
+assert.equal(merchantKey("MICROSOFT SCHWEIZ GMBH, WALLISELLEN"), "microsoft schweiz");
+
+// 6. Account choice: merchant rule, then category, then default.
+const rules: AccountRule[] = [
+  { kind: "category", pattern: "logiciel", account_number: "6580" },
+  { kind: "category", pattern: "agences de voyage", account_number: "6640" },
+  { kind: "category", pattern: "aérienne", account_number: "6640" },
+  { kind: "merchant", pattern: "move mobility", account_number: "6210" },
+  { kind: "merchant", pattern: "anthropic", account_number: "6580" },
+  { kind: "merchant", pattern: "anthropic claude team", account_number: "6590" },
+];
+assert.deepEqual(chooseAccount({ merchant: "MOVE Mobility SA, Granges-Paccot", category: null }, rules, "6790"), { account: "6210", source: "merchant rule" });
+assert.equal(chooseAccount({ merchant: "ANTHROPIC* CLAUDE TEAM", category: "Logiciels" }, rules, "6790").account, "6590");
+assert.equal(chooseAccount({ merchant: "EASYJET", category: "Compagnies aeriennes" }, rules, "6790").account, "6640");
+assert.equal(chooseAccount({ merchant: "GROUPS AG", category: null }, [...rules, { kind: "merchant", pattern: "ups", account_number: "6513" }], "6790").account, "6790");
+assert.equal(chooseAccount({ merchant: "UPS Schweiz", category: null }, [...rules, { kind: "merchant", pattern: "ups", account_number: "6513" }], "6790").account, "6513");
+assert.deepEqual(chooseAccount({ merchant: "Unknown", category: "Something else" }, rules, "6790"), { account: "6790", source: "default" });
+
+// 7. The journal entry balances; VAT only from a matched Swiss CHF receipt.
+const bookable: BookableLine[] = card9062.map((l, i) => ({
+  id: String(i),
+  txn_date: l.txn_date,
+  description: l.merchant,
+  holder: "Claudio Panizza",
+  amount_cents: Math.round(l.amount * 100),
+  fee_cents: Math.round(l.fee * 100),
+  orig_currency: l.orig_currency,
+  orig_amount_cents: l.orig_amount != null ? Math.round(l.orig_amount * 100) : null,
+  fx_rate: l.fx_rate,
+  country: l.country,
+  account_number: chooseAccount(l, rules, "6790").account,
+  status: i === 13 ? "matched" : i === 6 ? "no_receipt" : i === 0 ? "matched" : "unmatched",
+  receipt_vat_cents: i === 13 ? 462 : i === 0 ? 900 : null, // Microsoft CH 8.1%; GitHub is US -> no claim
+  receipt_currency: "CHF",
+  receipt_vat_rate: 8.1,
+}));
+// a refund
+bookable.push({ ...bookable[2], id: "r", amount_cents: -2000, status: "matched", receipt_vat_cents: 150 });
+
+const entry = buildCardEntry(bookable, { clearing: "5889", input_vat: "1171", fees: "6940", default: "6790" }, "23.10.2026");
+const dr = entry.lines.reduce((s, l) => s + l.debit_cents, 0);
+const cr = entry.lines.reduce((s, l) => s + l.credit_cents, 0);
+assert.equal(dr, cr, "entry balances");
+assert.equal(entry.total_cents, 177470 - 2000);
+assert.equal(entry.fee_cents, 115 + 185 + 200 + 90 + 15 + 250 + 5);
+assert.equal(entry.vat_cents, 462 - 150);
+assert.ok(entry.lines.some((l) => l.account_number === "5889" && l.credit_cents === 175470));
+assert.ok(entry.lines.some((l) => l.account_number === "6940" && l.debit_cents === 860));
+assert.ok(entry.lines.every((l) => (l.debit_cents > 0) !== (l.credit_cents > 0)), "every line one-sided");
+assert.equal(entry.missing_receipts, 11);
+
+console.log("card statement checks: all passed");

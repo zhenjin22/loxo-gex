@@ -1,0 +1,236 @@
+// Card statement logic with no I/O: total checks, booking-account choice,
+// and the draft journal entry. Kept pure so it can be tested offline.
+
+export type ReadLine = {
+  txn_date: string; // YYYY-MM-DD
+  value_date: string | null;
+  merchant: string;
+  country: string | null; // ISO-2
+  category: string | null; // issuer's category text
+  orig_currency: string | null; // set only when not CHF
+  orig_amount: number | null;
+  fx_rate: number | null;
+  fee: number; // 1% processing fee, CHF
+  amount: number; // CHF charged for this transaction, fee included; refunds negative
+  detail: string | null; // extra lines (passenger, ticket no.)
+};
+
+export type ReadCard = {
+  last4: string;
+  holder_name: string | null;
+  card_total: number; // "Total carte …"
+  lines: ReadLine[];
+};
+
+export type ReadStatement = {
+  statement_date: string; // YYYY-MM-DD
+  card_account: string | null;
+  previous_balance: number;
+  payments: number; // positive number: payments credited since the last statement
+  statement_total: number; // "Montant total de la facture"
+  cards: ReadCard[];
+};
+
+export type Check = { label: string; expected_cents: number; read_cents: number; ok: boolean };
+
+export const cents = (x: number | null | undefined) => Math.round((Number(x) || 0) * 100);
+
+/**
+ * The statement is only accepted when every printed total equals the sum of
+ * the lines we read. One misread digit anywhere breaks a check, so a passing
+ * statement is a correctly read statement.
+ */
+export function checkStatement(s: ReadStatement): { ok: boolean; checks: Check[]; warnings: string[] } {
+  const checks: Check[] = [];
+  const warnings: string[] = [];
+
+  for (const c of s.cards) {
+    const sum = c.lines.reduce((t, l) => t + cents(l.amount), 0);
+    checks.push({
+      label: `Card ${c.last4} total`,
+      expected_cents: cents(c.card_total),
+      read_cents: sum,
+      ok: sum === cents(c.card_total),
+    });
+  }
+
+  const cardsSum = s.cards.reduce((t, c) => t + cents(c.card_total), 0);
+  const due = cents(s.previous_balance) - cents(s.payments) + cardsSum;
+  checks.push({
+    label: "Statement total (previous balance − payments + cards)",
+    expected_cents: cents(s.statement_total),
+    read_cents: due,
+    ok: due === cents(s.statement_total),
+  });
+
+  // Soft checks: they flag a line for a second look but never block.
+  for (const c of s.cards) {
+    for (const l of c.lines) {
+      const charged = cents(l.amount) - cents(l.fee);
+      if (l.orig_currency && l.orig_amount != null && l.fx_rate) {
+        const expect = Math.round(l.orig_amount * l.fx_rate * 100);
+        if (Math.abs(expect - charged) > Math.max(5, Math.abs(charged) * 0.005))
+          warnings.push(
+            `${c.last4} ${l.txn_date} ${l.merchant}: ${l.orig_currency} ${l.orig_amount} × ${l.fx_rate} ≠ CHF ${(charged / 100).toFixed(2)}`
+          );
+      }
+      if (cents(l.fee) !== 0) {
+        const onePct = Math.round(Math.abs(charged) / 100);
+        if (Math.abs(Math.abs(cents(l.fee)) - onePct) > 2)
+          warnings.push(`${c.last4} ${l.txn_date} ${l.merchant}: fee ${l.fee} is not 1% of ${(charged / 100).toFixed(2)}`);
+      }
+    }
+  }
+
+  return { ok: checks.every((c) => c.ok), checks, warnings };
+}
+
+/** Statement month, e.g. a statement dated 2026-10-23 belongs to 2026-10. */
+export const periodOf = (date: string) => date.slice(0, 7);
+
+// ---------- booking account ----------
+
+export type AccountRule = { kind: "merchant" | "category"; pattern: string; account_number: string };
+
+const NOISE = /\b(gmbh|ag|sa|sarl|inc|ltd|llc|bv|com|www|ch|de|ie|nl|us|gb|the)\b/g;
+
+/** "ANTHROPIC* CLAUDE TEAM, DUBLIN 4 IE" -> "anthropic claude team". Used to learn and look up merchant rules. */
+export function merchantKey(merchant: string): string {
+  const name = merchant.split(",")[0] ?? merchant;
+  return name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/#\S*/g, " ") // GODADDY#7036819781 -> godaddy
+    .replace(/\d{4,}/g, " ")
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(NOISE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const fold = (s: string) =>
+  s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+export function chooseAccount(
+  line: { merchant: string; category: string | null },
+  rules: AccountRule[],
+  fallback: string
+): { account: string; source: string } {
+  const key = merchantKey(line.merchant);
+  // Whole words only ("ups" must not match "groups"). Longest merchant pattern wins, so "anthropic claude team" beats "anthropic".
+  const merchant = rules
+    .filter((r) => r.kind === "merchant" && r.pattern && ` ${key} `.includes(` ${fold(r.pattern).trim()} `))
+    .sort((a, b) => b.pattern.length - a.pattern.length)[0];
+  if (merchant) return { account: merchant.account_number, source: "merchant rule" };
+
+  const cat = fold(line.category ?? "");
+  if (cat) {
+    const byCat = rules
+      .filter((r) => r.kind === "category" && cat.includes(fold(r.pattern)))
+      .sort((a, b) => b.pattern.length - a.pattern.length)[0];
+    if (byCat) return { account: byCat.account_number, source: "category" };
+  }
+  return { account: fallback, source: "default" };
+}
+
+// ---------- draft journal entry ----------
+
+export type BookableLine = {
+  id: string;
+  txn_date: string;
+  description: string;
+  holder: string | null;
+  amount_cents: number; // fee included
+  fee_cents: number;
+  orig_currency: string | null;
+  orig_amount_cents: number | null;
+  fx_rate: number | null;
+  country: string | null;
+  account_number: string | null;
+  status: string; // unmatched | matched | no_receipt
+  receipt_vat_cents: number | null; // from the matched receipt
+  receipt_currency: string | null;
+  receipt_vat_rate: number | null;
+};
+
+export type EntryLine = {
+  account_number: string;
+  debit_cents: number;
+  credit_cents: number;
+  description: string;
+  currency?: string | null;
+  fc_amount_cents?: number | null;
+  fx_rate?: number | null;
+  vat_code?: string | null;
+};
+
+export type CardAccounts = { clearing: string; input_vat: string; fees: string; default: string };
+
+/**
+ * Input VAT is claimed only from a matched receipt that shows Swiss VAT in
+ * CHF. A line without a receipt (self-declaration) is booked gross, with no
+ * VAT claim: that is what keeps the VAT return defensible.
+ */
+export function claimableVat(l: BookableLine): number {
+  if (l.status !== "matched") return 0;
+  if (!l.receipt_vat_cents || l.receipt_vat_cents <= 0) return 0;
+  if ((l.receipt_currency ?? "CHF") !== "CHF") return 0;
+  if (l.country && l.country !== "CH" && l.country !== "LI") return 0;
+  const net = Math.abs(l.amount_cents - l.fee_cents);
+  // A VAT figure larger than ~8.1/108.1 of the charge is a misread, not a claim.
+  if (l.receipt_vat_cents > Math.round(net * 0.0750)) return 0;
+  return l.receipt_vat_cents;
+}
+
+function side(account: string, signed: number, description: string, extra: Partial<EntryLine> = {}): EntryLine | null {
+  if (signed === 0) return null;
+  return {
+    account_number: account,
+    debit_cents: signed > 0 ? signed : 0,
+    credit_cents: signed < 0 ? -signed : 0,
+    description,
+    ...extra,
+  };
+}
+
+export function buildCardEntry(
+  lines: BookableLine[],
+  acc: CardAccounts,
+  label: string
+): { lines: EntryLine[]; total_cents: number; vat_cents: number; fee_cents: number; missing_receipts: number } {
+  const out: EntryLine[] = [];
+  let vatTotal = 0;
+  let feeTotal = 0;
+  let total = 0;
+  let missing = 0;
+
+  const sorted = [...lines].sort((a, b) => a.txn_date.localeCompare(b.txn_date) || a.description.localeCompare(b.description));
+  for (const l of sorted) {
+    total += l.amount_cents;
+    feeTotal += l.fee_cents;
+    if (l.status === "unmatched") missing++;
+    const sign = l.amount_cents < 0 ? -1 : 1;
+    const vat = claimableVat(l) * sign;
+    vatTotal += vat;
+    const net = l.amount_cents - l.fee_cents - vat;
+    const who = l.holder ? ` · ${l.holder}` : "";
+    const desc = `${l.txn_date} ${l.description}${who}`.slice(0, 200);
+    const vatCode = vat !== 0 ? `IP ${l.receipt_vat_rate ?? "?"}%` : null;
+    const e = side(l.account_number || acc.default, net, desc, {
+      currency: l.orig_currency,
+      fc_amount_cents: l.orig_currency ? l.orig_amount_cents : null,
+      fx_rate: l.orig_currency ? l.fx_rate : null,
+      vat_code: vatCode,
+    });
+    if (e) out.push(e);
+    const v = side(acc.input_vat, vat, `Input VAT · ${desc}`.slice(0, 200), { vat_code: vatCode });
+    if (v) out.push(v);
+  }
+  const f = side(acc.fees, feeTotal, `Foreign currency processing fees 1% · ${label}`);
+  if (f) out.push(f);
+  const c = side(acc.clearing, -total, `Card statement ${label}`);
+  if (c) out.push(c);
+
+  return { lines: out, total_cents: total, vat_cents: vatTotal, fee_cents: feeTotal, missing_receipts: missing };
+}

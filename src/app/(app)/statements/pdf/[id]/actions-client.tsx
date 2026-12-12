@@ -1,0 +1,142 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { importCardStatement, generateCardEntry, setLineAccount } from "@/lib/actions/card-statements";
+import { Button } from "@/components/ui/button";
+import { Input, Select } from "@/components/ui/input";
+import { readStatement } from "../upload-client";
+
+export function StatementActions({
+  id,
+  status,
+  hasEntry,
+  entryPosted,
+}: {
+  id: string;
+  status: string;
+  hasEntry: boolean;
+  entryPosted: boolean;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+
+  async function run(label: string, fn: () => Promise<string>) {
+    setBusy(label);
+    setMsg(null);
+    try {
+      setMsg(await fn());
+    } catch (e: any) {
+      setMsg(e.message);
+    }
+    setBusy(null);
+    router.refresh();
+  }
+
+  const reread = () =>
+    run("Reading…", async () => ((await readStatement(id, setBusy)) ? "Totals agree." : "Totals still disagree — check the lines against the PDF."));
+
+  const doImport = () =>
+    run("Importing…", async () => {
+      const r = await importCardStatement(id, status === "mismatch" ? reason : undefined);
+      if (r.error !== undefined) throw new Error(r.error);
+      return `${r.lines} lines on ${r.cards} cards imported, given to their cardholders; ${r.auto_matched} receipts matched automatically.`;
+    });
+
+  const doEntry = () =>
+    run("Preparing entry…", async () => {
+      const r = await generateCardEntry(id);
+      if (r.error !== undefined) throw new Error(r.error);
+      return r.missing_receipts
+        ? `Draft entry ready. ${r.missing_receipts} line(s) still have no receipt: booked without VAT. Regenerate once receipts are in.`
+        : "Draft entry ready for review and posting in Books.";
+    });
+
+  return (
+    <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {(status === "uploaded" || status === "failed" || status === "mismatch") && (
+          <Button variant="outline" onClick={reread} disabled={!!busy}>
+            Read again
+          </Button>
+        )}
+        {(status === "read" || status === "mismatch") && (
+          <>
+            {status === "mismatch" && (
+              <Input
+                className="max-w-sm"
+                placeholder="Reason to import although totals disagree"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            )}
+            <Button onClick={doImport} disabled={!!busy || (status === "mismatch" && !reason.trim())}>
+              Import lines
+            </Button>
+          </>
+        )}
+        {status === "imported" && !entryPosted && (
+          <Button onClick={doEntry} disabled={!!busy}>
+            {hasEntry ? "Regenerate journal draft" : "Prepare journal entry"}
+          </Button>
+        )}
+        {busy && <span className="text-sm text-muted-foreground">{busy}</span>}
+      </div>
+      {msg && <p className="text-sm">{msg}</p>}
+      {status === "imported" && (
+        <p className="text-xs text-muted-foreground">
+          Cardholders see their lines under Card lines and only need to upload receipts. A changed account is remembered
+          for that merchant. The entry books Dr expense / Dr 1171 input VAT (receipts only) / Dr 6940 fees, Cr 5889; the
+          bank debit (Dr 5889 / Cr 1020) comes from the bank statement.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function AccountPicker({
+  lineId,
+  value,
+  source,
+  accounts,
+  locked,
+}: {
+  lineId: string;
+  value: string;
+  source: string | null;
+  accounts: { number: string; name: string }[];
+  locked: boolean;
+}) {
+  const router = useRouter();
+  const [v, setV] = useState(value);
+  const [note, setNote] = useState<string | null>(null);
+
+  async function change(n: string) {
+    setV(n);
+    setNote("…");
+    const r = await setLineAccount(lineId, n);
+    if (r.error !== undefined) {
+      setNote(r.error);
+      setV(value);
+    } else {
+      setNote(r.also_updated ? `remembered · ${r.also_updated} more` : "remembered");
+      router.refresh();
+    }
+  }
+
+  return (
+    <div>
+      <Select className="h-8 w-[210px] text-xs" value={v} disabled={locked} onChange={(e) => change(e.target.value)}>
+        {!accounts.some((a) => a.number === v) && <option value={v}>{v || "—"}</option>}
+        {accounts.map((a) => (
+          <option key={a.number} value={a.number}>
+            {a.number} {a.name}
+          </option>
+        ))}
+      </Select>
+      <div className="text-[11px] text-muted-foreground">{note ?? source}</div>
+    </div>
+  );
+}

@@ -109,6 +109,39 @@ need a single approval click by someone other than the claimant.
   `src/lib/export.ts` (`collectExport` → rows/docs) so an AbaNinja API push can be
   added later behind the same interface.
 
+## Card statements from the bank PDF
+
+Card statements → **Statement PDF**. Finance drops the monthly BEKB / Viseca
+statement (one PDF, all cardholders). Nobody types lines or maps columns.
+
+1. The PDF is stored in the private `statements` bucket and registered as a
+   voucher (`documents`, SHA-256, kept 10 years). The same file twice is
+   recognised and not read again.
+2. Claude reads the scanned pages (`src/lib/statement-pdf.ts`) into cards and
+   lines: dates, merchant, issuer category, original currency and amount,
+   conversion rate, the 1% processing fee, and the CHF amount.
+3. Every card total and the statement total (previous balance − payments +
+   card totals) are compared with the sum of the lines read
+   (`checkStatement` in `src/lib/card-statement.ts`). If one differs the page
+   reads the PDF a second time, more carefully. A statement that still does
+   not add up can only be imported with a written reason, which is stored.
+4. **Import lines** creates one statement per card for the statement month,
+   creates unknown cards, gives each line to its cardholder, chooses the
+   booking account (merchant rule → issuer category → 6790) and matches the
+   receipts already uploaded.
+5. Finance can change a line's account; the choice is saved as a merchant
+   rule (`card_account_rules`) and applied to that merchant from then on.
+6. **Prepare journal entry** creates a draft in Books, dated the statement
+   date: Dr expense (net) per line, Dr 1171 input VAT only where a matched
+   Swiss receipt shows VAT, Dr 6940 for the fees, Cr 5889 card clearing.
+   Lines without a receipt are booked gross with no VAT claim. The draft can
+   be regenerated until it is posted. The LSV debit (Dr 5889 / Cr 1020)
+   comes from the bank statement, as in AbaNinja.
+
+Offline checks: `npx tsx scripts/check-card-statement.ts`.
+Migration: `0011_card_statements.sql`. The read route needs
+`ANTHROPIC_API_KEY` and runs up to 300 s.
+
 ## Books (general ledger)
 
 Finance and admin keep the books under **Books**; an `auditor` user gets the same screens read-only.
