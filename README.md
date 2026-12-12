@@ -23,7 +23,11 @@ need a single approval click by someone other than the claimant.
    - `supabase/migrations/0005_reimbursements.sql` — employee expense claims
    - `supabase/migrations/0006_card_line_privacy.sql` — card lines private to the cardholder
    - `supabase/migrations/0007_receipt_inbox.sql` — batch receipt upload + auto-matching
+   - `supabase/migrations/0008_roles.sql` — read-only `auditor` role
+   - `supabase/migrations/0009_ledger.sql` — general ledger (entities, chart, journal, periods, vouchers, FX)
+   - `supabase/migrations/0010_imports.sql` — AbaNinja shadow ledger, Clockify timesheets
    - `supabase/seed.sql` — expense types (Swiss PME account codes), cost centers, settings
+   - `supabase/seed_loxo.sql` — LOXO SA (CHF) and LOXO GmbH (EUR), Clockify project treatment
 
 2. **Environment**: copy `.env.example` to `.env.local` and fill in the project URL,
    anon key, and service role key. Add `ANTHROPIC_API_KEY` to use the receipt inbox —
@@ -105,9 +109,40 @@ need a single approval click by someone other than the claimant.
   `src/lib/export.ts` (`collectExport` → rows/docs) so an AbaNinja API push can be
   added later behind the same interface.
 
+## Books (general ledger)
+
+Finance and admin keep the books under **Books**; an `auditor` user gets the same screens read-only.
+Two companies: LOXO SA (CHF, books of record still in AbaNinja during the parallel run) and LOXO GmbH
+(EUR, kept by the Steuerberaterin in DATEV).
+
+- **Trial balance** per company and date range, drill-down to each account's movements.
+- **Journal**: entries start as drafts and are posted with `post_journal_entry()`. The database refuses
+  an entry that does not balance, posts into a closed period, or is posted by its own preparer when it is
+  a judgement entry (manual, opening, timesheet, depreciation, FX revaluation, consolidation — list in
+  `settings.four_eyes_sources`). A posted entry never changes; it is reversed by a mirror entry with a
+  reason. Each posted entry carries a SHA-256 fingerprint chained to the previous one —
+  *Periods → Verify ledger integrity* recomputes the chain.
+- **Periods**: close a month (refused while drafts remain); only an admin reopens, with a reason.
+- **AbaNinja parallel run**: upload AbaNinja's *Extraits de compte* export (all accounts → Excel). The app
+  creates missing accounts with AbaNinja's numbers and names, can draft the opening-balance entry from the
+  carried-forward balances, and compares its balances with AbaNinja's account by account at any date.
+  Switch-over criterion: three consecutive months without unexplained differences.
+- **Timesheets**: upload Clockify's detailed report (Excel). Each Clockify project is treated as internal
+  development (capitalised), external project / grant, management or other; the choice is remembered.
+  Hours on internal development × each person's hourly cost (finance-only table; people without a rate are
+  valued at the average and flagged) give a draft entry **Dr 1740 / Cr 3611**. Dates that Excel turned into
+  US month/day are detected and swapped back.
+- **Vouchers** (`documents`) store where a file lives (SharePoint) and its SHA-256; they cannot be deleted
+  or swapped, and carry a retain-until date 10 years after the fiscal year (OR 958f, GeBüV, MWSTG 70).
+
+Tests: `supabase/tests/ledger_rules.sql` exercises every rule above on a plain Postgres
+(load `supabase/tests/supabase_stubs.sql`, the migrations and the seeds first).
+`npx tsx scripts/check-parsers.ts <abaninja.xlsx> <clockify.xlsx>` runs the parsers on real exports.
+
 ## Guarantees
 
 - Every mutation is audit-logged by DB triggers (actor, before/after diff).
+- Posted journal entries are immutable and hash-chained; closed periods refuse postings; vouchers are never deleted.
 - Locked rows reject updates at the database level (trigger) for everyone except
   finance/admin; unlock actions are themselves audit-logged.
 - Storage buckets are private; documents are only reachable via signed URLs.
