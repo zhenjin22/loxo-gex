@@ -118,6 +118,7 @@ function UsersTab({ users, done }: { users: any[]; done: (r: any) => void }) {
                     <option value="employee">employee</option>
                     <option value="finance">finance</option>
                     <option value="admin">admin</option>
+                    <option value="auditor">auditor (read-only)</option>
                   </Select>
                 </TD>
                 <TD>
@@ -164,6 +165,7 @@ function UsersTab({ users, done }: { users: any[]; done: (r: any) => void }) {
               <option value="employee">employee</option>
               <option value="finance">finance</option>
               <option value="admin">admin</option>
+              <option value="auditor">auditor (read-only)</option>
             </Select>
           </div>
           <Button

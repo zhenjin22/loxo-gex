@@ -18,7 +18,7 @@ export async function createUser(input: {
   email: string;
   password: string;
   full_name: string;
-  role: "employee" | "finance" | "admin";
+  role: "employee" | "finance" | "admin" | "auditor";
 }) {
   try {
     await requireAdmin();

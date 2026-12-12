@@ -52,10 +52,15 @@ export async function requireUser() {
 export type Profile = {
   id: string;
   full_name: string;
-  role: "employee" | "finance" | "admin";
+  role: "employee" | "finance" | "admin" | "auditor";
   active: boolean;
 };
 
 export function isFinance(p: Profile | null | undefined) {
   return p?.role === "finance" || p?.role === "admin";
+}
+
+/** Finance, admin or the read-only auditor: may read the books. */
+export function canReadBooks(p: Profile | null | undefined) {
+  return isFinance(p) || p?.role === "auditor";
 }

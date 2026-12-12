@@ -171,3 +171,20 @@ create policy "ts_map: read" on timesheet_project_map for select to authenticate
 create policy "ts_map: write" on timesheet_project_map for all to authenticated using (is_finance()) with check (is_finance());
 -- salary-derived rates: finance only, not the auditor by default
 create policy "rates: finance" on employee_cost_rates for all to authenticated using (is_finance()) with check (is_finance());
+
+-- class of several account numbers at once (used when the chart is created from an import)
+create or replace function public.swiss_account_classes(p_numbers text[])
+returns table (number text, class account_class)
+language sql immutable
+as $$ select n, public.swiss_account_class(n) from unnest(p_numbers) as n $$;
+
+-- hours per Clockify project in one import (for the mapping table)
+create or replace function public.timesheet_hours_by_project(p_import uuid)
+returns table (project text, client text, hours numeric)
+language sql stable
+security invoker
+as $$
+  select project, min(client), sum(hours)
+    from time_entries where import_id = p_import
+   group by project order by sum(hours) desc;
+$$;

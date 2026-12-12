@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { createClient, isFinance, type Profile } from "@/lib/supabase/server";
+import { createClient, isFinance, canReadBooks, type Profile } from "@/lib/supabase/server";
 import { SignOutButton } from "@/components/sign-out";
 import { LoxoWordmark } from "@/components/logo";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,7 @@ type NavItem = {
   label: string;
   group?: "purchase" | "card" | "expense";
   finance?: boolean;
+  books?: boolean; // finance, admin or auditor
   admin?: boolean;
 };
 
@@ -28,6 +29,7 @@ const NAV: NavItem[] = [
   { href: "/dashboard", label: "Review", finance: true },
   { href: "/close", label: "Month close", finance: true },
   { href: "/exports", label: "Exports", finance: true },
+  { href: "/ledger", label: "Books", books: true },
   { href: "/admin", label: "Admin", admin: true },
 ];
 
@@ -51,7 +53,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const p = profile as Profile | null;
 
   const nav = NAV.filter(
-    (n) => (!n.finance || isFinance(p)) && (!n.admin || p?.role === "admin")
+    (n) =>
+      (!n.finance || isFinance(p)) && (!n.books || canReadBooks(p)) && (!n.admin || p?.role === "admin")
   );
 
   return (
