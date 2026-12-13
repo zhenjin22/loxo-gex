@@ -147,8 +147,11 @@ statement (one PDF, all cardholders). Nobody types lines or maps columns.
 
 A card charge is an expense of the month it was made in, whatever the
 statement date. The statement of 23.11 carries 23.10–22.11: charges of
-October go into an entry dated 31.10, those of November into one dated
-23.11. Charges before `card_cutoff.start` (2026-10-01, the first month run
+October go into an accrual dated 31.10 (Dr expense / Cr 2300 Charges à
+payer: on 31.10 they are not billed yet), those of November into the
+statement entry dated 23.11, which also takes the accrual over
+(Dr 2300 / Cr 2110). 2110 therefore always equals what the statements
+billed, and the LSV debit clears it exactly. Charges before `card_cutoff.start` (2026-10-01, the first month run
 here) are booked in that month; a charge whose month is already closed goes
 into the statement's month.
 
@@ -163,7 +166,7 @@ expense claims are locked by document date as before. Reopening needs a
 reason; posted entries stay posted and are corrected by reversal.
 
 Offline checks: `npx tsx scripts/check-card-statement.ts`.
-Migrations: `0011_card_statements.sql`, `0012_small_amounts_digest.sql`, `0013_card_cutoff_close.sql`. The read route needs
+Migrations: `0011_card_statements.sql`, `0012_small_amounts_digest.sql`, `0013_card_cutoff_close.sql`, `0014_card_accrual.sql`. The read route needs
 `ANTHROPIC_API_KEY` and runs up to 300 s.
 
 ## Books (general ledger)

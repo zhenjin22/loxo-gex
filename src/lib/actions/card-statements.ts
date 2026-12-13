@@ -42,7 +42,7 @@ async function sa(supabase: Supa) {
 
 async function cardAccounts(supabase: Supa): Promise<CardAccounts> {
   const { data } = await supabase.from("settings").select("value").eq("key", "card_accounts").maybeSingle();
-  return { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790", ...((data?.value as any) ?? {}) };
+  return { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790", accrual: "2300", ...((data?.value as any) ?? {}) };
 }
 
 async function cardCutoff(supabase: Supa): Promise<CardCutoff> {
@@ -369,7 +369,7 @@ export async function prepareCardEntriesWith(supabase: Supa, id: string): Promis
     supabase
       .from("statement_lines")
       .select(
-        "id, txn_date, description, amount_cents, fee_cents, orig_currency, orig_amount_cents, fx_rate, country, account_number, status, vat_rate, journal_entry_id, journal_entry:journal_entries(status), spender:profiles!statement_lines_spender_id_fkey(full_name), statement:statements!inner(import_id), receipts:receipt_uploads(id, extracted)"
+        "id, txn_date, description, amount_cents, fee_cents, orig_currency, orig_amount_cents, fx_rate, country, account_number, status, vat_rate, journal_entry_id, journal_entry:journal_entries(status, period), spender:profiles!statement_lines_spender_id_fkey(full_name), statement:statements!inner(import_id), receipts:receipt_uploads(id, extracted)"
       )
       .eq("statement.import_id", id);
   let { data: lines } = await loadLines();
@@ -428,6 +428,23 @@ export async function prepareCardEntriesWith(supabase: Supa, id: string): Promis
   const label = imp.statement_date.split("-").reverse().join(".");
   const groups = splitByMonth(open.map(toBookable), imp.statement_date, cutoff, closed);
 
+  // Charges of a month before the statement month are an accrual at that
+  // month's end (Cr 2300). The statement entry takes them over into the card
+  // liability (Dr 2300 / Cr 2110), so 2110 always equals what was billed.
+  const stmtMonth = imp.statement_date.slice(0, 7);
+  const bookedEarlier = lines
+    .filter((l: any) => l.journal_entry_id && l.journal_entry?.status !== "draft" && l.journal_entry?.period < stmtMonth)
+    .reduce((s: number, l: any) => s + l.amount_cents, 0);
+  const openEarlier = groups
+    .filter((g) => g.month < stmtMonth)
+    .reduce((s, g) => s + g.lines.reduce((t, l) => t + l.amount_cents, 0), 0);
+  const accrued = bookedEarlier + openEarlier;
+  const stmtEntryPosted = lines.some(
+    (l: any) => l.journal_entry_id && l.journal_entry?.status !== "draft" && l.journal_entry?.period === stmtMonth
+  );
+  if (accrued !== 0 && !stmtEntryPosted && !groups.some((g) => g.month === stmtMonth))
+    groups.push({ month: stmtMonth, entry_date: imp.statement_date, lines: [] });
+
   const { data: accts } = await supabase.from("accounts").select("id, number, active").eq("entity_id", imp.entity_id);
   const byNo = new Map((accts ?? []).filter((a) => a.active).map((a) => [a.number, a.id]));
   const noById = new Map((accts ?? []).map((a) => [a.id, a.number]));
@@ -445,11 +462,23 @@ export async function prepareCardEntriesWith(supabase: Supa, id: string): Promis
 
   const out: PreparedEntry[] = [];
   for (const g of groups) {
-    const built = buildCardEntry(g.lines, acc, label);
+    const isAccrual = g.month < stmtMonth;
+    const built = buildCardEntry(
+      g.lines,
+      acc,
+      label,
+      isAccrual
+        ? { accrual: true }
+        : accrued
+          ? { accrualTransfer: { cents: accrued, description: `Card charges accrued before ${label}, now billed` } }
+          : {}
+    );
     const unknown = [...new Set(built.lines.map((l) => l.account_number))].filter((n) => !byNo.has(n));
     if (unknown.length) throw new Error(`Accounts not in the chart: ${unknown.join(", ")}`);
     const description =
-      `Card statement ${label} · ${monthName(g.month)} charges` +
+      (isAccrual
+        ? `Accrual · card charges ${monthName(g.month)} not yet billed (statement ${label})`
+        : `Card statement ${label} · ${monthName(g.month)} charges` + (accrued ? " · takes over the accrual" : "")) +
       (built.missing_receipts ? ` · ${built.missing_receipts} without receipt, no VAT claimed` : "");
 
     // an unchanged draft of this month stays

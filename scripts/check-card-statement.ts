@@ -128,7 +128,7 @@ const bookable: BookableLine[] = card9062.map((l, i) => ({
 // a refund
 bookable.push({ ...bookable[2], id: "r", amount_cents: -2000, status: "matched", receipt_vat_cents: 150 });
 
-const entry = buildCardEntry(bookable, { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790" }, "23.10.2026");
+const entry = buildCardEntry(bookable, { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790", accrual: "2300" }, "23.10.2026");
 const dr = entry.lines.reduce((s, l) => s + l.debit_cents, 0);
 const cr = entry.lines.reduce((s, l) => s + l.credit_cents, 0);
 assert.equal(dr, cr, "entry balances");
@@ -176,7 +176,7 @@ console.log("card statement checks: all passed");
     receipt_vat_cents: 485, receipt_currency: "CHF", receipt_vat_rate: null,
     receipt_vat_lines: [{ rate: 2.6, vat_cents: 266, gross_cents: 10497 }, { rate: 8.1, vat_cents: 219, gross_cents: 2923 }],
   };
-  const e = buildCardEntry([migros], { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790" }, "x");
+  const e = buildCardEntry([migros], { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790", accrual: "2300" }, "x");
   const s = abaNinjaSlip(e.lines, { input_vat: "1171" });
   const r26 = s.find((r) => r.vat_code === "IP 2.6%")!;
   const r81 = s.find((r) => r.vat_code === "IP 8.1%")!;
@@ -187,7 +187,23 @@ console.log("card statement checks: all passed");
   assert.equal(s.reduce((a, r) => a + r.gross_cents, 0), 0);
   // VAT table that does not add up: no split, one line
   const bad = buildCardEntry([{ ...migros, receipt_vat_lines: [{ rate: 2.6, vat_cents: 100, gross_cents: null }, { rate: 8.1, vat_cents: 100, gross_cents: null }] }],
-    { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790" }, "x");
+    { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790", accrual: "2300" }, "x");
   assert.equal(bad.lines.filter((l) => l.account_number === "1171").length, 1);
   console.log("mixed VAT checks: all passed");
+}
+
+// ---- month-end accrual: earlier month on 2300, statement entry takes it over into 2110
+{
+  const acc = { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790", accrual: "2300" };
+  const oct = buildCardEntry([bookable[1]], acc, "23.11.2026", { accrual: true });
+  assert.ok(oct.lines.some((l) => l.account_number === "2300" && l.credit_cents === bookable[1].amount_cents));
+  assert.ok(!oct.lines.some((l) => l.account_number === "2110"), "accrual does not touch the card liability");
+  const nov = buildCardEntry([bookable[2]], acc, "23.11.2026", {
+    accrualTransfer: { cents: bookable[1].amount_cents, description: "taken over" },
+  });
+  assert.ok(nov.lines.some((l) => l.account_number === "2300" && l.debit_cents === bookable[1].amount_cents));
+  assert.ok(nov.lines.some((l) => l.account_number === "2110" && l.credit_cents === bookable[1].amount_cents + bookable[2].amount_cents),
+    "2110 gets the whole statement");
+  for (const e of [oct, nov]) assert.equal(e.lines.reduce((a, l) => a + l.debit_cents - l.credit_cents, 0), 0);
+  console.log("accrual checks: all passed");
 }

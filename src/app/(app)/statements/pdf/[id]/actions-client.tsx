@@ -91,7 +91,8 @@ export function StatementActions({
         <p className="text-xs text-muted-foreground">
           Cardholders see their lines under Card lines and only need to upload receipts. A changed account is remembered
           for that merchant. Each charge is booked in the month it was made: Dr expense / Dr 1171 input VAT (receipts
-          only) / Dr 6940 fees, Cr 2110 card liability. The bank's LSV debit of the statement is Dr 2110 / Cr 1020.
+          only) / Dr 6940 fees, Cr 2110 card liability. Charges of an earlier month are accrued at its end on 2300 and
+          taken over by the statement entry (Dr 2300 / Cr 2110). The bank's LSV debit is Dr 2110 / Cr 1020.
         </p>
       )}
     </div>

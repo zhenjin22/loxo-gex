@@ -166,7 +166,19 @@ export type EntryLine = {
   vat_code?: string | null;
 };
 
-export type CardAccounts = { clearing: string; input_vat: string; fees: string; default: string };
+/**
+ * clearing: the card liability once the charges are on a statement (2110).
+ * accrual: charges of a month whose statement comes only next month, at that
+ * month's end (2300 Charges à payer); cleared into 2110 by the statement entry.
+ */
+export type CardAccounts = { clearing: string; input_vat: string; fees: string; default: string; accrual: string };
+
+export type EntryOptions = {
+  /** charges of a month before the statement: credit the accrual account */
+  accrual?: boolean;
+  /** the statement entry takes over earlier months' accruals: Dr accrual / Cr clearing */
+  accrualTransfer?: { cents: number; description: string };
+};
 
 /**
  * Input VAT is claimed only from a matched receipt that shows Swiss VAT in
@@ -219,7 +231,8 @@ export function vatParts(l: BookableLine, signedVat: number): { rate: number; va
 export function buildCardEntry(
   lines: BookableLine[],
   acc: CardAccounts,
-  label: string
+  label: string,
+  opts: EntryOptions = {}
 ): { lines: EntryLine[]; total_cents: number; vat_cents: number; fee_cents: number; missing_receipts: number } {
   const out: EntryLine[] = [];
   let vatTotal = 0;
@@ -272,8 +285,16 @@ export function buildCardEntry(
   }
   const f = side(acc.fees, feeTotal, `Foreign currency processing fees 1% · ${label}`);
   if (f) out.push(f);
-  const c = side(acc.clearing, -total, `Card statement ${label}`);
-  if (c) out.push(c);
+  if (opts.accrual) {
+    const a = side(acc.accrual, -total, `Card charges not yet billed, statement ${label}`);
+    if (a) out.push(a);
+  } else {
+    const t = opts.accrualTransfer?.cents ?? 0;
+    const tr = side(acc.accrual, t, opts.accrualTransfer?.description ?? "");
+    if (tr) out.push(tr);
+    const c = side(acc.clearing, -(total + t), `Card statement ${label}`);
+    if (c) out.push(c);
+  }
 
   return { lines: out, total_cents: total, vat_cents: vatTotal, fee_cents: feeTotal, missing_receipts: missing };
 }
