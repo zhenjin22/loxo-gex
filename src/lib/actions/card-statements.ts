@@ -158,6 +158,8 @@ export async function importCardStatement(id: string, overrideReason?: string): 
 
     let lineCount = 0;
     let declared = 0;
+    const isSmall = (amount: number) =>
+      !!small?.limit_cents && cents(amount) > 0 && cents(amount) < small.limit_cents;
     for (const c of read.cards) {
       let card = (cards ?? []).find((x) => x.last4 === c.last4);
       if (!card) {
@@ -222,12 +224,23 @@ export async function importCardStatement(id: string, overrideReason?: string): 
             account_number: choice.account,
             account_source: choice.source,
             // Small-amount rule: the statement line is the evidence, no VAT claimed.
-            ...(small?.limit_cents && cents(l.amount) > 0 && cents(l.amount) < small.limit_cents
-              ? { status: "no_receipt", justification: small.note ?? "Small amount", auto_declared: true }
-              : {}),
+            // Every row carries the same keys: in a bulk insert a key missing from one
+            // row is sent as null, not as the column default.
+            ...(isSmall(l.amount)
+              ? { status: "no_receipt", justification: small?.note ?? "Small amount", auto_declared: true }
+              : { status: "unmatched", justification: null, auto_declared: false }),
           };
         });
       declared += rows.filter((r: any) => r.auto_declared).length;
+      // A retry after a failed import: a card whose lines went in already is skipped
+      // (each card's lines are inserted in one statement, so they are all there or none).
+      const { count: already } = existing
+        ? await supabase.from("statement_lines").select("id", { count: "exact", head: true }).eq("statement_id", statementId)
+        : { count: 0 };
+      if (already) {
+        lineCount += already;
+        continue;
+      }
       if (rows.length) {
         const { error } = await supabase.from("statement_lines").insert(rows);
         if (error) return { error: error.message };
