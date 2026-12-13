@@ -34,7 +34,13 @@ export async function registerUploads(files: UploadedFile[]) {
       );
     const seen = new Set(((existing as any[]) ?? []).map((r) => r.file_hash));
 
-    const fresh = files.filter((f) => !seen.has(f.file_hash));
+    // Skip files already registered and repeats inside this batch (the same
+    // receipt saved twice under two names): one duplicate must not sink the batch.
+    const fresh = files.filter((f) => {
+      if (seen.has(f.file_hash)) return false;
+      seen.add(f.file_hash);
+      return true;
+    });
     if (fresh.length === 0) return { ids: [], duplicates: files.length };
 
     const { data, error } = await supabase
