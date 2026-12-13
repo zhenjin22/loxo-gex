@@ -26,6 +26,9 @@ export type CandidateLine = {
   currency: string;
   card_last4: string | null;
   card_label: string | null;
+  // From the issuer's PDF: what the merchant actually charged, before conversion.
+  orig_currency?: string | null;
+  orig_amount_cents?: number | null;
 };
 
 export type ScoredCandidate = {
@@ -89,10 +92,14 @@ export function scoreLine(r: ExtractedReceipt, l: CandidateLine): ScoredCandidat
   if (r.card_last4 && l.card_last4 && r.card_last4 !== l.card_last4) return null;
 
   const receiptCur = (r.currency ?? "CHF").toUpperCase();
-  const lineCur = (l.currency ?? "CHF").trim().toUpperCase();
+  // A foreign charge carries its original amount: a USD receipt is compared
+  // with the USD the merchant charged, not with the converted CHF.
+  const origCur = (l.orig_currency ?? "").trim().toUpperCase();
+  const useOrig = !!origCur && origCur === receiptCur && l.orig_amount_cents != null;
+  const lineCur = useOrig ? origCur : (l.currency ?? "CHF").trim().toUpperCase();
   const crossCurrency = receiptCur !== lineCur;
 
-  const lineAmount = Math.abs(l.amount_cents);
+  const lineAmount = Math.abs(useOrig ? l.orig_amount_cents! : l.amount_cents);
   const diff = Math.abs(lineAmount - r.total_cents);
   const why: string[] = [];
   let score = 0;

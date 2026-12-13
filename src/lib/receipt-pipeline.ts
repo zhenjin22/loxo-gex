@@ -13,7 +13,7 @@ import {
 import { extractReceipt } from "@/lib/extract";
 
 const LINE_SELECT =
-  "id, txn_date, description, amount_cents, currency, statement:statements!inner(card:cards!inner(last4, label))";
+  "id, txn_date, description, amount_cents, currency, orig_currency, orig_amount_cents, statement:statements!inner(card:cards!inner(last4, label))";
 
 /** Open lines this user is allowed to see. RLS does the scoping. */
 export async function openLines(supabase: SupabaseClient): Promise<CandidateLine[]> {
@@ -33,6 +33,8 @@ export async function openLines(supabase: SupabaseClient): Promise<CandidateLine
     currency: (l.currency ?? "CHF").trim(),
     card_last4: l.statement?.card?.last4 ?? null,
     card_label: l.statement?.card?.label ?? null,
+    orig_currency: l.orig_currency ?? null,
+    orig_amount_cents: l.orig_amount_cents ?? null,
   }));
 }
 
