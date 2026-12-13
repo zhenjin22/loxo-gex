@@ -20,7 +20,8 @@ export async function openLines(supabase: SupabaseClient): Promise<CandidateLine
   const { data } = await supabase
     .from("statement_lines")
     .select(LINE_SELECT)
-    .eq("status", "unmatched")
+    // small amounts declared by policy stay open to a receipt that turns up later
+    .or("status.eq.unmatched,auto_declared.eq.true")
     .eq("locked", false)
     .order("txn_date", { ascending: false })
     .limit(1000);
@@ -91,6 +92,7 @@ async function applyMatch(
     receipt_file_path: opts.filePath,
     status: "matched",
     justification: null,
+    auto_declared: false,
     matched_at: new Date().toISOString(),
     matched_by: opts.userId,
   };
@@ -103,7 +105,7 @@ async function applyMatch(
     .from("statement_lines")
     .update(lineUpdate)
     .eq("id", opts.lineId)
-    .eq("status", "unmatched")
+    .or("status.eq.unmatched,auto_declared.eq.true")
     .select("id")
     .maybeSingle();
   if (error) throw new Error(error.message);

@@ -85,9 +85,9 @@ export async function linkReceipt(receiptId: string, lineId: string) {
 
     const { data: claimed, error } = await supabase
       .from("statement_lines")
-      .update(update)
+      .update({ ...update, auto_declared: false })
       .eq("id", lineId)
-      .eq("status", "unmatched")
+      .or("status.eq.unmatched,auto_declared.eq.true")
       .select("id")
       .maybeSingle();
     if (error) return { error: error.message };

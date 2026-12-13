@@ -134,7 +134,7 @@ function sameName(a: string, b: string) {
  * each line gets its booking account; waiting receipts are matched.
  * A statement that does not add up is imported only with a written reason.
  */
-export async function importCardStatement(id: string, overrideReason?: string): Promise<Result<{ lines: number; cards: number; auto_matched: number }>> {
+export async function importCardStatement(id: string, overrideReason?: string): Promise<Result<{ lines: number; cards: number; auto_matched: number; small_declared: number }>> {
   try {
     const { supabase, user } = await finance();
     const { data: imp } = await supabase.from("card_statement_imports").select("*").eq("id", id).single();
@@ -153,8 +153,11 @@ export async function importCardStatement(id: string, overrideReason?: string): 
       supabase.from("profiles").select("id, full_name").eq("active", true),
     ]);
     const acc = await cardAccounts(supabase);
+    const { data: smallSetting } = await supabase.from("settings").select("value").eq("key", "card_small_amount").maybeSingle();
+    const small = (smallSetting?.value as { limit_cents?: number; note?: string } | null) ?? null;
 
     let lineCount = 0;
+    let declared = 0;
     for (const c of read.cards) {
       let card = (cards ?? []).find((x) => x.last4 === c.last4);
       if (!card) {
@@ -218,8 +221,13 @@ export async function importCardStatement(id: string, overrideReason?: string): 
             fee_cents: cents(l.fee),
             account_number: choice.account,
             account_source: choice.source,
+            // Small-amount rule: the statement line is the evidence, no VAT claimed.
+            ...(small?.limit_cents && cents(l.amount) > 0 && cents(l.amount) < small.limit_cents
+              ? { status: "no_receipt", justification: small.note ?? "Small amount", auto_declared: true }
+              : {}),
           };
         });
+      declared += rows.filter((r: any) => r.auto_declared).length;
       if (rows.length) {
         const { error } = await supabase.from("statement_lines").insert(rows);
         if (error) return { error: error.message };
@@ -239,7 +247,7 @@ export async function importCardStatement(id: string, overrideReason?: string): 
     // Receipts that arrived before the statement are matched now — no model calls.
     const { matched } = await rematchOutstanding(supabase, user.id);
     refresh(id);
-    return { lines: lineCount, cards: read.cards.length, auto_matched: matched };
+    return { lines: lineCount, cards: read.cards.length, auto_matched: matched, small_declared: declared };
   } catch (e: any) {
     return { error: e.message };
   }

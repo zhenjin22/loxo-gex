@@ -42,7 +42,7 @@ export function StatementActions({
     run("Importing…", async () => {
       const r = await importCardStatement(id, status === "mismatch" ? reason : undefined);
       if (r.error !== undefined) throw new Error(r.error);
-      return `${r.lines} lines on ${r.cards} cards imported, given to their cardholders; ${r.auto_matched} receipts matched automatically.`;
+      return `${r.lines} lines on ${r.cards} cards imported, given to their cardholders; ${r.auto_matched} receipts matched automatically; ${r.small_declared} lines under the small-amount limit need no receipt.`;
     });
 
   const doEntry = () =>
