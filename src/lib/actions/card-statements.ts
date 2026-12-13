@@ -8,7 +8,9 @@ import {
   chooseAccount,
   merchantKey,
   buildCardEntry,
+  splitByMonth,
   periodOf,
+  type CardCutoff,
   type AccountRule,
   type BookableLine,
   type CardAccounts,
@@ -40,7 +42,21 @@ async function sa(supabase: Supa) {
 
 async function cardAccounts(supabase: Supa): Promise<CardAccounts> {
   const { data } = await supabase.from("settings").select("value").eq("key", "card_accounts").maybeSingle();
-  return { clearing: "5889", input_vat: "1171", fees: "6940", default: "6790", ...((data?.value as any) ?? {}) };
+  return { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790", ...((data?.value as any) ?? {}) };
+}
+
+async function cardCutoff(supabase: Supa): Promise<CardCutoff> {
+  const { data } = await supabase.from("settings").select("value").eq("key", "card_cutoff").maybeSingle();
+  return { start: (data?.value as any)?.start ?? "2026-10-01" };
+}
+
+/** Months no card charge may be booked into any more: month-closed or ledger-closed. */
+async function closedMonths(supabase: Supa, entity_id: string): Promise<Set<string>> {
+  const [{ data: mc }, { data: fp }] = await Promise.all([
+    supabase.from("month_closes").select("period"),
+    supabase.from("fiscal_periods").select("period").eq("entity_id", entity_id).eq("status", "closed"),
+  ]);
+  return new Set([...(mc ?? []), ...(fp ?? [])].map((r: any) => r.period as string));
 }
 
 /** Step 1 — the browser has put the PDF in the 'statements' bucket; record it as a voucher. */
@@ -277,10 +293,12 @@ export async function setLineAccount(lineId: string, account_number: string): Pr
     if (!/^[0-9]{3,6}$/.test(account_number)) return { error: "Invalid account number" };
     const { data: line } = await supabase
       .from("statement_lines")
-      .select("id, description, statement:statements(import_id, imp:card_statement_imports(entity_id, journal_entry_id))")
+      .select("id, description, journal_entry:journal_entries(status), statement:statements(import_id, imp:card_statement_imports(entity_id))")
       .eq("id", lineId)
       .single();
     if (!line) return { error: "Line not found" };
+    if ((line as any).journal_entry?.status && (line as any).journal_entry.status !== "draft")
+      return { error: "This charge is in a posted entry. Reverse the entry in Books to rebook it." };
     const imp = (line as any).statement?.imp;
     const entity_id = imp?.entity_id ?? (await sa(supabase));
 
@@ -306,15 +324,15 @@ export async function setLineAccount(lineId: string, account_number: string): Pr
         { entity_id, kind: "merchant", pattern: key, account_number, learned: true, note: `learned from ${line.description}`, updated_at: new Date().toISOString() },
         { onConflict: "entity_id,kind,pattern" }
       );
-      // same merchant, lines whose statement has no posted entry yet
+      // same merchant, lines not yet in a posted entry
       const { data: open } = await supabase
         .from("statement_lines")
-        .select("id, description, account_source, statement:statements(imp:card_statement_imports(journal_entry:journal_entries(status)))")
+        .select("id, description, account_source, journal_entry:journal_entries(status)")
         .neq("id", lineId)
         .neq("account_source", "finance")
         .ilike("description", `%${key.split(" ")[0]}%`);
       const ids = (open ?? [])
-        .filter((o: any) => merchantKey(o.description) === key && o.statement?.imp?.journal_entry?.status !== "posted")
+        .filter((o: any) => merchantKey(o.description) === key && (o.journal_entry?.status ?? "draft") === "draft")
         .map((o: any) => o.id);
       if (ids.length) {
         await supabase.from("statement_lines").update({ account_number, account_source: "merchant rule" }).in("id", ids);
@@ -328,112 +346,195 @@ export async function setLineAccount(lineId: string, account_number: string): Pr
   }
 }
 
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const monthName = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+
+type PreparedEntry = { entry_id: string; month: string; entry_date: string; status: string; changed: boolean; missing_receipts: number };
+
 /**
- * Step 4 — the draft journal entry for the whole statement:
- * Dr expense (net), Dr 1171 input VAT (receipts only), Dr 6940 fees / Cr 5889.
- * Regenerating replaces the previous draft; a posted entry is never touched.
+ * Step 4 — the journal entries of a statement, one per month of purchase
+ * (cutoff: a charge is an expense of the month it was made in):
+ *   Dr expense (net), Dr 1171 input VAT (receipts only), Dr 6940 fees / Cr 2110.
+ * Charges already in a posted entry are left alone. A draft whose content
+ * would not change is kept as it is, so a draft being keyed into AbaNinja is
+ * not swapped under someone's hands; a changed one is replaced.
  */
-export async function generateCardEntry(id: string): Promise<Result<{ entry_id: string; missing_receipts: number }>> {
+export async function prepareCardEntriesWith(supabase: Supa, id: string): Promise<PreparedEntry[]> {
+  const { data: imp } = await supabase.from("card_statement_imports").select("*").eq("id", id).single();
+  if (!imp) throw new Error("Statement not found");
+  if (imp.status !== "imported") throw new Error("Import the statement lines first");
+
+  const { data: lines } = await supabase
+    .from("statement_lines")
+    .select(
+      "id, txn_date, description, amount_cents, fee_cents, orig_currency, orig_amount_cents, fx_rate, country, account_number, status, vat_rate, journal_entry_id, journal_entry:journal_entries(status), spender:profiles!statement_lines_spender_id_fkey(full_name), statement:statements!inner(import_id), receipts:receipt_uploads(extracted)"
+    )
+    .eq("statement.import_id", id);
+  if (!lines?.length) throw new Error("No lines on this statement");
+
+  // charges in a posted (or reversed) entry are booked; the rest is (re)built
+  const open = lines.filter((l: any) => !l.journal_entry_id || l.journal_entry?.status === "draft");
+
+  const toBookable = (l: any): BookableLine & { journal_entry_id: string | null } => {
+    const r = l.receipts?.[0]?.extracted ?? null;
+    let vat: number | null = r?.vat_cents ?? null;
+    let rate: number | null = r?.vat_rate ?? null;
+    // matched by hand in Card lines with a VAT rate but no read receipt
+    if (vat == null && l.status === "matched" && l.vat_rate > 0) {
+      rate = Number(l.vat_rate);
+      const net = Math.abs(l.amount_cents - (l.fee_cents ?? 0));
+      vat = Math.round((net * rate) / (100 + rate));
+    }
+    return {
+      id: l.id,
+      txn_date: l.txn_date,
+      description: l.description,
+      holder: l.spender?.full_name ?? null,
+      amount_cents: l.amount_cents,
+      fee_cents: l.fee_cents ?? 0,
+      orig_currency: l.orig_currency,
+      orig_amount_cents: l.orig_amount_cents,
+      fx_rate: l.fx_rate,
+      country: l.country,
+      account_number: l.account_number,
+      status: l.status,
+      receipt_vat_cents: vat,
+      receipt_currency: r?.currency ?? "CHF",
+      receipt_vat_rate: rate,
+      journal_entry_id: l.journal_entry_id,
+    };
+  };
+
+  const acc = await cardAccounts(supabase);
+  const cutoff = await cardCutoff(supabase);
+  const closed = await closedMonths(supabase, imp.entity_id);
+  const label = imp.statement_date.split("-").reverse().join(".");
+  const groups = splitByMonth(open.map(toBookable), imp.statement_date, cutoff, closed);
+
+  const { data: accts } = await supabase.from("accounts").select("id, number, active").eq("entity_id", imp.entity_id);
+  const byNo = new Map((accts ?? []).filter((a) => a.active).map((a) => [a.number, a.id]));
+  const noById = new Map((accts ?? []).map((a) => [a.id, a.number]));
+
+  const { data: drafts } = await supabase
+    .from("journal_entries")
+    .select("id, entry_date, description, journal_lines(line_no, account_id, debit_cents, credit_cents, description, vat_code)")
+    .eq("source", "card")
+    .eq("source_ref", id)
+    .eq("status", "draft");
+  const draftsLeft = new Map((drafts ?? []).map((d: any) => [d.id, d]));
+
+  const sig = (ls: { account_number: string; debit_cents: number; credit_cents: number; description: string; vat_code?: string | null }[]) =>
+    JSON.stringify(ls.map((l) => [l.account_number, l.debit_cents, l.credit_cents, l.description, l.vat_code ?? null]));
+
+  const out: PreparedEntry[] = [];
+  for (const g of groups) {
+    const built = buildCardEntry(g.lines, acc, label);
+    const unknown = [...new Set(built.lines.map((l) => l.account_number))].filter((n) => !byNo.has(n));
+    if (unknown.length) throw new Error(`Accounts not in the chart: ${unknown.join(", ")}`);
+    const description =
+      `Card statement ${label} · ${monthName(g.month)} charges` +
+      (built.missing_receipts ? ` · ${built.missing_receipts} without receipt, no VAT claimed` : "");
+
+    // an unchanged draft of this month stays
+    const same = [...draftsLeft.values()].find(
+      (d: any) =>
+        d.entry_date === g.entry_date &&
+        d.description === description &&
+        sig(
+          [...d.journal_lines]
+            .sort((a: any, b: any) => a.line_no - b.line_no)
+            .map((l: any) => ({ ...l, account_number: noById.get(l.account_id) ?? "" }))
+        ) === sig(built.lines)
+    );
+    let entryId: string;
+    let changed = false;
+    if (same) {
+      entryId = same.id;
+      draftsLeft.delete(same.id);
+    } else {
+      changed = true;
+      const { data: entry, error } = await supabase
+        .from("journal_entries")
+        .insert({
+          entity_id: imp.entity_id,
+          entry_date: g.entry_date,
+          description,
+          source: "card",
+          source_ref: id,
+          document_id: imp.document_id,
+        })
+        .select("id")
+        .single();
+      if (error) throw new Error(error.message);
+      entryId = entry.id;
+      const { error: lErr } = await supabase.from("journal_lines").insert(
+        built.lines.map((l, i) => ({
+          entry_id: entryId,
+          line_no: i + 1,
+          account_id: byNo.get(l.account_number),
+          debit_cents: l.debit_cents,
+          credit_cents: l.credit_cents,
+          description: l.description,
+          currency: l.currency ?? null,
+          fc_amount_cents: l.fc_amount_cents ?? null,
+          fx_rate: l.fx_rate ?? null,
+          vat_code: l.vat_code ?? null,
+        }))
+      );
+      if (lErr) {
+        await supabase.from("journal_entries").delete().eq("id", entryId);
+        throw new Error(lErr.message);
+      }
+    }
+    const relink = g.lines.filter((l) => l.journal_entry_id !== entryId).map((l) => l.id);
+    if (relink.length) {
+      const { error } = await supabase.from("statement_lines").update({ journal_entry_id: entryId }).in("id", relink);
+      if (error) throw new Error(error.message);
+    }
+    out.push({ entry_id: entryId, month: g.month, entry_date: g.entry_date, status: "draft", changed, missing_receipts: built.missing_receipts });
+  }
+  // drafts no month needs any more (their lines moved): gone, lines freed by the FK
+  if (draftsLeft.size) await supabase.from("journal_entries").delete().in("id", [...draftsLeft.keys()]);
+  return out;
+}
+
+export async function prepareCardEntries(id: string): Promise<Result<{ entries: PreparedEntry[] }>> {
   try {
     const { supabase } = await finance();
-    const { data: imp } = await supabase.from("card_statement_imports").select("*").eq("id", id).single();
-    if (!imp) return { error: "Statement not found" };
-    if (imp.status !== "imported") return { error: "Import the statement lines first" };
-
-    if (imp.journal_entry_id) {
-      const { data: je } = await supabase.from("journal_entries").select("status").eq("id", imp.journal_entry_id).maybeSingle();
-      if (je && je.status !== "draft") return { error: "The entry for this statement is already posted. Reverse it in Books to rebook." };
-      if (je) await supabase.from("journal_entries").delete().eq("id", imp.journal_entry_id);
-    }
-
-    const { data: lines } = await supabase
-      .from("statement_lines")
-      .select(
-        "id, txn_date, description, amount_cents, fee_cents, orig_currency, orig_amount_cents, fx_rate, country, account_number, status, vat_rate, spender:profiles!statement_lines_spender_id_fkey(full_name), statement:statements!inner(import_id), receipts:receipt_uploads(extracted)"
-      )
-      .eq("statement.import_id", id);
-    if (!lines?.length) return { error: "No lines on this statement" };
-
-    const bookable: BookableLine[] = lines.map((l: any) => {
-      const r = l.receipts?.[0]?.extracted ?? null;
-      let vat: number | null = r?.vat_cents ?? null;
-      let rate: number | null = r?.vat_rate ?? null;
-      // matched by hand in Card lines with a VAT rate but no read receipt
-      if (vat == null && l.status === "matched" && l.vat_rate > 0) {
-        rate = Number(l.vat_rate);
-        const net = Math.abs(l.amount_cents - l.fee_cents);
-        vat = Math.round((net * rate) / (100 + rate));
-      }
-      return {
-        id: l.id,
-        txn_date: l.txn_date,
-        description: l.description,
-        holder: l.spender?.full_name ?? null,
-        amount_cents: l.amount_cents,
-        fee_cents: l.fee_cents ?? 0,
-        orig_currency: l.orig_currency,
-        orig_amount_cents: l.orig_amount_cents,
-        fx_rate: l.fx_rate,
-        country: l.country,
-        account_number: l.account_number,
-        status: l.status,
-        receipt_vat_cents: vat,
-        receipt_currency: r?.currency ?? "CHF",
-        receipt_vat_rate: rate,
-      };
-    });
-
-    const acc = await cardAccounts(supabase);
-    const label = imp.statement_date.split("-").reverse().join(".");
-    const built = buildCardEntry(bookable, acc, label);
-
-    const numbers = [...new Set(built.lines.map((l) => l.account_number))];
-    const { data: accts } = await supabase
-      .from("accounts")
-      .select("id, number, active")
-      .eq("entity_id", imp.entity_id)
-      .in("number", numbers);
-    const byNo = new Map((accts ?? []).filter((a) => a.active).map((a) => [a.number, a.id]));
-    const unknown = numbers.filter((n) => !byNo.has(n));
-    if (unknown.length) return { error: `Accounts not in the chart: ${unknown.join(", ")}` };
-
-    const { data: entry, error } = await supabase
-      .from("journal_entries")
-      .insert({
-        entity_id: imp.entity_id,
-        entry_date: imp.statement_date,
-        description: `Card statement ${label} (${imp.card_account ?? "BEKB/Viseca"})` +
-          (built.missing_receipts ? ` — ${built.missing_receipts} line(s) without receipt, no VAT claimed` : ""),
-        source: "card",
-        source_ref: id,
-        document_id: imp.document_id,
-      })
-      .select("id")
-      .single();
-    if (error) return { error: error.message };
-
-    const { error: lErr } = await supabase.from("journal_lines").insert(
-      built.lines.map((l, i) => ({
-        entry_id: entry.id,
-        line_no: i + 1,
-        account_id: byNo.get(l.account_number),
-        debit_cents: l.debit_cents,
-        credit_cents: l.credit_cents,
-        description: l.description,
-        currency: l.currency ?? null,
-        fc_amount_cents: l.fc_amount_cents ?? null,
-        fx_rate: l.fx_rate ?? null,
-        vat_code: l.vat_code ?? null,
-      }))
-    );
-    if (lErr) {
-      await supabase.from("journal_entries").delete().eq("id", entry.id);
-      return { error: lErr.message };
-    }
-    await supabase.from("card_statement_imports").update({ journal_entry_id: entry.id }).eq("id", id);
+    const entries = await prepareCardEntriesWith(supabase, id);
     refresh(id);
+    revalidatePath("/close");
     revalidatePath("/ledger", "layout");
-    return { entry_id: entry.id, missing_receipts: built.missing_receipts };
+    return { entries };
+  } catch (e: any) {
+    return { error: e.message };
+  }
+}
+
+/**
+ * Post a card entry once it is keyed into AbaNinja, recording AbaNinja's
+ * document number: the link between the two ledgers during the parallel run.
+ * The entry id is the one on the slip that was keyed: if the draft was
+ * replaced since, posting refuses and the new slip has to be checked.
+ */
+export async function postCardEntry(entryId: string, abaRef: string): Promise<Result<{ entry_no: string }>> {
+  try {
+    const { supabase } = await finance();
+    const ref = abaRef.trim();
+    if (!ref) return { error: "Enter the AbaNinja document number first" };
+    const { data: je } = await supabase.from("journal_entries").select("id, status, source, source_ref").eq("id", entryId).maybeSingle();
+    if (!je) return { error: "This draft was replaced because receipts or accounts changed. Reload the page and check the new figures." };
+    if (je.source !== "card") return { error: "Not a card entry" };
+    if (je.status !== "draft") return { error: `Entry is already ${je.status}` };
+    const { error: uErr } = await supabase.from("journal_entries").update({ external_ref: ref }).eq("id", entryId);
+    if (uErr) return { error: uErr.message };
+    const { data, error } = await supabase.rpc("post_journal_entry", { p_entry: entryId });
+    if (error) return { error: error.message };
+    refresh(je.source_ref ?? undefined);
+    revalidatePath("/close");
+    revalidatePath("/ledger", "layout");
+    return { entry_no: data as string };
   } catch (e: any) {
     return { error: e.message };
   }

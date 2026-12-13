@@ -10,20 +10,27 @@ import { Badge } from "@/components/ui/badge";
 import { CopyButton } from "@/components/doc-link";
 import { formatCents } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
+import { CardEntrySlip } from "@/components/card-entry-slip";
+import type { CardEntryView } from "@/lib/card-entries";
 
-type Stmt = {
+type Line = {
   id: string;
   status: string;
-  card: { label: string; last4: string } | null;
-  lines: {
-    id: string;
-    status: string;
-    amount_cents: number;
-    description: string;
-    txn_date: string;
-    spender: { id: string; full_name: string } | null;
-  }[];
+  amount_cents: number;
+  description: string;
+  txn_date: string;
+  locked: boolean;
+  spender: { id: string; full_name: string } | null;
 };
+
+type CloseRow = {
+  period: string;
+  closed_at: string;
+  unmatched_lines: number;
+  override_reason: string | null;
+  card_entries: string[];
+  closer: { full_name: string } | null;
+} | null;
 
 type Purchase = {
   id: string;
@@ -53,13 +60,21 @@ type StrayReceipt = {
 
 export function CloseClient({
   period,
-  statements,
+  lines,
+  cardApplies,
+  coveredBy,
+  entries,
+  closeRow,
   purchases,
   claims,
   strayReceipts,
 }: {
   period: string;
-  statements: Stmt[];
+  lines: Line[];
+  cardApplies: boolean;
+  coveredBy: string | null;
+  entries: CardEntryView[];
+  closeRow: CloseRow;
   purchases: Purchase[];
   claims: Claim[];
   strayReceipts: StrayReceipt[];
@@ -67,12 +82,15 @@ export function CloseClient({
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
 
-  const allLines = statements.flatMap((s) => s.lines);
+  const allLines = lines;
   const unmatched = allLines.filter((l) => l.status === "unmatched");
   const openPurchases = purchases.filter((p) => p.status === "open");
   const unpaidClaims = claims.filter((c) => c.status !== "paid" && c.status !== "closed");
-  const allClosed = statements.length > 0 && statements.every((s) => s.status === "closed");
+  const allClosed = !!closeRow;
+  const drafts = entries.filter((e) => e.status === "draft");
+  const posted = entries.filter((e) => e.status === "posted");
 
   // completion per spender across the period + stragglers
   const bySpender = useMemo(() => {
@@ -93,19 +111,21 @@ export function CloseClient({
     .map((s) => `${s.name}: ${s.total - s.done} line(s) missing`)
     .join("\n");
 
-  async function doClose(override: boolean) {
-    if (
-      override &&
-      !confirm(`Close ${period} with ${unmatched.length} unmatched line(s)? They will be locked as-is.`)
-    )
-      return;
+  async function doClose() {
     setBusy(true);
     setError(null);
-    const res = await closeMonth(period, override);
+    const res = await closeMonth(period, reason.trim() || undefined);
     setBusy(false);
     if (res.error) setError(res.error);
-    else router.refresh();
+    router.refresh();
   }
+
+  const step = (ok: boolean, text: React.ReactNode) => (
+    <li className="flex gap-2 text-sm">
+      <span className={ok ? "text-green-600" : "text-amber-600"}>{ok ? "✓" : "○"}</span>
+      <span>{text}</span>
+    </li>
+  );
 
   return (
     <div className="space-y-4">
@@ -113,7 +133,8 @@ export function CloseClient({
         <div>
           <h1 className="text-2xl font-semibold">Month close</h1>
           <p className="text-sm text-muted-foreground">
-            Locks all card lines and purchases of the period and stamps the accounting period.
+            Card charges count in the month they were made. Closing brings the month&apos;s card entries up to date with
+            the receipts, needs them posted (keyed in AbaNinja), then locks the charges, purchases and expense claims.
           </p>
         </div>
         <div className="space-y-1.5">
@@ -126,18 +147,54 @@ export function CloseClient({
         </div>
       </div>
 
+      {cardApplies && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Card: {period}</CardTitle>
+            <CardDescription>
+              {allClosed
+                ? `Closed ${formatDate(closeRow!.closed_at)} by ${closeRow!.closer?.full_name ?? "?"}` +
+                  (closeRow!.card_entries.length ? ` · entries ${closeRow!.card_entries.join(", ")}` : "") +
+                  (closeRow!.override_reason ? ` · ${closeRow!.unmatched_lines} without receipt: ${closeRow!.override_reason}` : "")
+                : "What the close needs, in order"}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <ul className="space-y-1">
+              {step(
+                !!coveredBy,
+                coveredBy
+                  ? `Statement of ${formatDate(coveredBy)} imported: it carries the charges up to the last day of the month.`
+                  : "Waiting for next month's card statement: it carries the charges of the last days of this month."
+              )}
+              {step(unmatched.length === 0, unmatched.length ? `${unmatched.length} charge(s) without receipt (list below).` : "Every charge has a receipt or a reason.")}
+              {step(
+                entries.length > 0 && drafts.length === 0,
+                entries.length === 0
+                  ? "Entries: prepared by the close."
+                  : drafts.length
+                    ? `${drafts.length} entr${drafts.length === 1 ? "y" : "ies"} to key into AbaNinja and post (Marylène).`
+                    : `${posted.length} entr${posted.length === 1 ? "y" : "ies"} posted.`
+              )}
+            </ul>
+            {entries.map((e) => (
+              <CardEntrySlip key={e.id} entry={e} canPost={!allClosed} />
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Completion by person</CardTitle>
             <CardDescription>
-              {allLines.length - unmatched.length}/{allLines.length} lines reconciled ·{" "}
-              {statements.length} statement(s)
+              {allLines.length - unmatched.length}/{allLines.length} card charges of {period} reconciled
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
             {bySpender.length === 0 && (
-              <p className="text-sm text-muted-foreground">No statements imported for {period}.</p>
+              <p className="text-sm text-muted-foreground">No card charges for {period}.</p>
             )}
             {bySpender.map((s) => {
               const pct = Math.round((s.done / s.total) * 100);
@@ -182,7 +239,7 @@ export function CloseClient({
               </div>
             ))}
             {unmatched.length === 0 && allLines.length > 0 && (
-              <p className="text-sm text-green-700">All lines reconciled — ready to close.</p>
+              <p className="text-sm text-green-700">All charges reconciled.</p>
             )}
             {openPurchases.length > 0 && (
               <p className="pt-2 text-sm text-amber-700">
@@ -219,9 +276,10 @@ export function CloseClient({
               variant="destructive"
               disabled={busy}
               onClick={async () => {
-                if (!confirm(`Reopen ${period}? Unlocks all rows (audit-logged).`)) return;
+                const why = prompt(`Reopen ${period}? Charges, purchases and claims are unlocked; posted entries stay posted. Reason:`);
+                if (!why?.trim()) return;
                 setBusy(true);
-                const res = await reopenMonth(period);
+                const res = await reopenMonth(period, why);
                 setBusy(false);
                 if (res.error) setError(res.error);
                 else router.refresh();
@@ -232,14 +290,17 @@ export function CloseClient({
           </>
         ) : (
           <>
-            <Button disabled={busy || unmatched.length > 0} onClick={() => doClose(false)}>
-              {busy ? "Closing…" : `Close ${period}`}
-            </Button>
             {unmatched.length > 0 && (
-              <Button variant="destructive" disabled={busy} onClick={() => doClose(true)}>
-                Close anyway ({unmatched.length} unmatched)
-              </Button>
+              <Input
+                className="max-w-md"
+                placeholder={`Reason to close with ${unmatched.length} charge(s) without receipt`}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
             )}
+            <Button disabled={busy} onClick={doClose}>
+              {busy ? "Working…" : drafts.length || entries.length === 0 ? `Prepare entries and close ${period}` : `Close ${period}`}
+            </Button>
           </>
         )}
       </div>

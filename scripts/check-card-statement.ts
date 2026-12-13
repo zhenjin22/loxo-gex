@@ -6,6 +6,10 @@ import {
   chooseAccount,
   merchantKey,
   buildCardEntry,
+  splitByMonth,
+  bookingMonth,
+  entryDateFor,
+  abaNinjaSlip,
   type ReadStatement,
   type ReadLine,
   type AccountRule,
@@ -124,16 +128,42 @@ const bookable: BookableLine[] = card9062.map((l, i) => ({
 // a refund
 bookable.push({ ...bookable[2], id: "r", amount_cents: -2000, status: "matched", receipt_vat_cents: 150 });
 
-const entry = buildCardEntry(bookable, { clearing: "5889", input_vat: "1171", fees: "6940", default: "6790" }, "23.10.2026");
+const entry = buildCardEntry(bookable, { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790" }, "23.10.2026");
 const dr = entry.lines.reduce((s, l) => s + l.debit_cents, 0);
 const cr = entry.lines.reduce((s, l) => s + l.credit_cents, 0);
 assert.equal(dr, cr, "entry balances");
 assert.equal(entry.total_cents, 177470 - 2000);
 assert.equal(entry.fee_cents, 115 + 185 + 200 + 90 + 15 + 250 + 5);
 assert.equal(entry.vat_cents, 462 - 150);
-assert.ok(entry.lines.some((l) => l.account_number === "5889" && l.credit_cents === 175470));
+assert.ok(entry.lines.some((l) => l.account_number === "2110" && l.credit_cents === 175470));
 assert.ok(entry.lines.some((l) => l.account_number === "6940" && l.debit_cents === 860));
 assert.ok(entry.lines.every((l) => (l.debit_cents > 0) !== (l.credit_cents > 0)), "every line one-sided");
 assert.equal(entry.missing_receipts, 11);
+
+// ---- slip: summed by account and VAT code, still balanced, VAT kept with its account
+const slip = abaNinjaSlip(entry.lines, { input_vat: "1171" });
+assert.equal(slip.reduce((s, r) => s + r.gross_cents, 0), 0, "slip balances");
+assert.ok(!slip.some((r) => r.account_number === "1171"), "input VAT sits with its expense account");
+assert.equal(slip.reduce((s, r) => s + r.vat_cents, 0), entry.vat_cents);
+const ms = slip.find((r) => r.vat_code === "IP 8.1%" && r.vat_cents === 462)!;
+assert.ok(ms && ms.gross_cents === ms.net_cents + 462, "gross = net + VAT");
+assert.ok(slip.length < entry.lines.length, "fewer lines to key");
+
+// ---- cutoff: purchase month, start month for older charges, never a closed month
+const cut = { start: "2026-10-01" };
+assert.equal(bookingMonth("2026-09-22", "2026-10-23", cut, new Set()), "2026-10");
+assert.equal(bookingMonth("2026-10-25", "2026-11-23", cut, new Set()), "2026-10");
+assert.equal(bookingMonth("2026-10-25", "2026-11-23", cut, new Set(["2026-10"])), "2026-11");
+assert.equal(entryDateFor("2026-10", "2026-11-23"), "2026-10-31");
+assert.equal(entryDateFor("2026-11", "2026-11-23"), "2026-11-23");
+assert.equal(entryDateFor("2026-02", "2027-03-23"), "2026-02-28");
+const nov = splitByMonth(
+  [{ txn_date: "2026-11-02" }, { txn_date: "2026-10-23" }, { txn_date: "2026-10-31" }, { txn_date: "2026-11-22" }],
+  "2026-11-23",
+  cut
+);
+assert.deepEqual(nov.map((g) => [g.month, g.entry_date, g.lines.length]), [["2026-10", "2026-10-31", 2], ["2026-11", "2026-11-23", 2]]);
+const oct = splitByMonth([{ txn_date: "2026-09-22" }, { txn_date: "2026-10-05" }], "2026-10-23", cut);
+assert.deepEqual(oct.map((g) => [g.month, g.entry_date, g.lines.length]), [["2026-10", "2026-10-23", 2]]);
 
 console.log("card statement checks: all passed");

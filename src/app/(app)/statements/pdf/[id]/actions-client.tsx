@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { importCardStatement, generateCardEntry, setLineAccount } from "@/lib/actions/card-statements";
+import { importCardStatement, prepareCardEntries, setLineAccount } from "@/lib/actions/card-statements";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { readStatement } from "../upload-client";
@@ -11,12 +11,10 @@ export function StatementActions({
   id,
   status,
   hasEntry,
-  entryPosted,
 }: {
   id: string;
   status: string;
   hasEntry: boolean;
-  entryPosted: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
@@ -46,12 +44,16 @@ export function StatementActions({
     });
 
   const doEntry = () =>
-    run("Preparing entry…", async () => {
-      const r = await generateCardEntry(id);
+    run("Preparing entries…", async () => {
+      const r = await prepareCardEntries(id);
       if (r.error !== undefined) throw new Error(r.error);
-      return r.missing_receipts
-        ? `Draft entry ready. ${r.missing_receipts} line(s) still have no receipt: booked without VAT. Regenerate once receipts are in.`
-        : "Draft entry ready for review and posting in Books.";
+      if (!r.entries.length) return "Every charge on this statement is in a posted entry.";
+      const missing = r.entries.reduce((s, e) => s + e.missing_receipts, 0);
+      const changed = r.entries.filter((e) => e.changed).length;
+      return (
+        `${r.entries.length} draft entr${r.entries.length === 1 ? "y" : "ies"} (one per month of purchase), ${changed} new or changed.` +
+        (missing ? ` ${missing} charge(s) still without receipt are booked without VAT; the month close updates the drafts once receipts are in.` : "")
+      );
     });
 
   return (
@@ -77,9 +79,9 @@ export function StatementActions({
             </Button>
           </>
         )}
-        {status === "imported" && !entryPosted && (
+        {status === "imported" && (
           <Button onClick={doEntry} disabled={!!busy}>
-            {hasEntry ? "Regenerate journal draft" : "Prepare journal entry"}
+            {hasEntry ? "Update journal drafts" : "Prepare journal entries"}
           </Button>
         )}
         {busy && <span className="text-sm text-muted-foreground">{busy}</span>}
@@ -88,8 +90,8 @@ export function StatementActions({
       {status === "imported" && (
         <p className="text-xs text-muted-foreground">
           Cardholders see their lines under Card lines and only need to upload receipts. A changed account is remembered
-          for that merchant. The entry books Dr expense / Dr 1171 input VAT (receipts only) / Dr 6940 fees, Cr 5889; the
-          bank debit (Dr 5889 / Cr 1020) comes from the bank statement.
+          for that merchant. Each charge is booked in the month it was made: Dr expense / Dr 1171 input VAT (receipts
+          only) / Dr 6940 fees, Cr 2110 card liability. The bank's LSV debit of the statement is Dr 2110 / Cr 1020.
         </p>
       )}
     </div>

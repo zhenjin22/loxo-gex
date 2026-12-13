@@ -131,15 +131,39 @@ statement (one PDF, all cardholders). Nobody types lines or maps columns.
    receipts already uploaded.
 5. Finance can change a line's account; the choice is saved as a merchant
    rule (`card_account_rules`) and applied to that merchant from then on.
-6. **Prepare journal entry** creates a draft in Books, dated the statement
-   date: Dr expense (net) per line, Dr 1171 input VAT only where a matched
-   Swiss receipt shows VAT, Dr 6940 for the fees, Cr 5889 card clearing.
-   Lines without a receipt are booked gross with no VAT claim. The draft can
-   be regenerated until it is posted. The LSV debit (Dr 5889 / Cr 1020)
-   comes from the bank statement, as in AbaNinja.
+6. **Prepare journal entries** creates one draft per month of purchase
+   (cutoff below): Dr expense (net) per line, Dr 1171 input VAT only where a
+   matched Swiss receipt shows VAT, Dr 6940 for the fees, Cr 2110 card
+   liability. Lines without a receipt are booked gross with no VAT claim.
+   Each line records the entry that booked it (`statement_lines.journal_entry_id`),
+   so a charge is never booked twice; a draft is rebuilt only if its figures
+   changed. The LSV debit (Dr 2110 / Cr 1020) comes from the bank statement.
+7. Each entry shows a **slip for AbaNinja**: the entry summed by account and
+   VAT code (net, input VAT, gross; one credit on 2110), with a CSV. After
+   keying it, Marylène enters AbaNinja's document number and posts; the
+   number is kept on the entry (`journal_entries.external_ref`).
+
+### Cutoff
+
+A card charge is an expense of the month it was made in, whatever the
+statement date. The statement of 23.11 carries 23.10–22.11: charges of
+October go into an entry dated 31.10, those of November into one dated
+23.11. Charges before `card_cutoff.start` (2026-10-01, the first month run
+here) are booked in that month; a charge whose month is already closed goes
+into the statement's month.
+
+### Month close
+
+Close (`/close`) for a month, in order: the next statement (covering the
+month's last day) must be imported; the month's card entries are brought up
+to date with the receipts that came in; every card entry of the month must
+be posted (keyed in AbaNinja); then the month's charges are locked, with a
+written reason if some still have no receipt (`month_closes`). Purchases and
+expense claims are locked by document date as before. Reopening needs a
+reason; posted entries stay posted and are corrected by reversal.
 
 Offline checks: `npx tsx scripts/check-card-statement.ts`.
-Migration: `0011_card_statements.sql`. The read route needs
+Migrations: `0011_card_statements.sql`, `0012_small_amounts_digest.sql`, `0013_card_cutoff_close.sql`. The read route needs
 `ANTHROPIC_API_KEY` and runs up to 300 s.
 
 ## Books (general ledger)

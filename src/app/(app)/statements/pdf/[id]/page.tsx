@@ -9,6 +9,8 @@ import { formatDate } from "@/lib/utils";
 import { cents, type Check, type ReadStatement } from "@/lib/card-statement";
 import { ImportStatusBadge } from "../status-badge";
 import { StatementActions, AccountPicker } from "./actions-client";
+import { loadCardEntries } from "@/lib/card-entries";
+import { CardEntrySlip } from "@/components/card-entry-slip";
 
 export default async function StatementPdfDetail({ params }: { params: { id: string } }) {
   const supabase = createClient();
@@ -20,7 +22,7 @@ export default async function StatementPdfDetail({ params }: { params: { id: str
 
   const { data: imp } = await supabase
     .from("card_statement_imports")
-    .select("*, journal_entry:journal_entries(id, status, entry_no)")
+    .select("*")
     .eq("id", params.id)
     .maybeSingle();
   if (!imp) notFound();
@@ -41,7 +43,7 @@ export default async function StatementPdfDetail({ params }: { params: { id: str
     ? await supabase
         .from("statement_lines")
         .select(
-          "id, txn_date, description, merchant_category, orig_currency, orig_amount_cents, fee_cents, amount_cents, account_number, account_source, status, receipt_file_path, justification, statement:statements!inner(import_id, card:cards(last4, label)), spender:profiles!statement_lines_spender_id_fkey(full_name)"
+          "id, txn_date, description, merchant_category, orig_currency, orig_amount_cents, fee_cents, amount_cents, account_number, account_source, status, receipt_file_path, justification, locked, journal_entry:journal_entries(status), statement:statements!inner(import_id, card:cards(last4, label)), spender:profiles!statement_lines_spender_id_fkey(full_name)"
         )
         .eq("statement.import_id", imp.id)
         .order("txn_date")
@@ -52,6 +54,7 @@ export default async function StatementPdfDetail({ params }: { params: { id: str
     const k = (l as any).statement?.card?.label ?? "Card";
     byCard.set(k, [...(byCard.get(k) ?? []), l]);
   }
+  const entries = imported ? await loadCardEntries(supabase, { importId: imp.id }) : [];
   const resolved = (lines ?? []).filter((l: any) => l.status !== "unmatched").length;
   const signedUrl = (await supabase.storage.from("statements").createSignedUrl(imp.file_path, 600)).data?.signedUrl;
 
@@ -78,20 +81,23 @@ export default async function StatementPdfDetail({ params }: { params: { id: str
         </div>
         <div className="flex items-center gap-2">
           <ImportStatusBadge status={imp.status} />
-          {imp.journal_entry && (
-            <Link href={`/ledger/journal/${imp.journal_entry.id}`} className="text-sm text-primary hover:underline">
-              {imp.journal_entry.status === "posted" ? `Entry ${imp.journal_entry.entry_no}` : "Draft entry"} →
-            </Link>
-          )}
         </div>
       </div>
 
       <StatementActions
         id={imp.id}
         status={imp.status}
-        hasEntry={!!imp.journal_entry}
-        entryPosted={imp.journal_entry?.status === "posted"}
+        hasEntry={entries.length > 0}
       />
+
+      {entries.length > 0 && (
+        <div className="space-y-3">
+          <h2 className="text-lg font-semibold">Journal entries · one per month of purchase</h2>
+          {entries.map((e) => (
+            <CardEntrySlip key={e.id} entry={e} canPost />
+          ))}
+        </div>
+      )}
 
       {checks.length > 0 && (
         <div className="rounded-lg border">
@@ -157,7 +163,7 @@ export default async function StatementPdfDetail({ params }: { params: { id: str
                           value={l.account_number ?? ""}
                           source={l.account_source}
                           accounts={accounts ?? []}
-                          locked={imp.journal_entry?.status === "posted"}
+                          locked={l.locked || (l.journal_entry?.status ?? "draft") !== "draft"}
                         />
                       </TD>
                       <TD>

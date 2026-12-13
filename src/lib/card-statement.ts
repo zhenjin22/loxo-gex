@@ -234,3 +234,105 @@ export function buildCardEntry(
 
   return { lines: out, total_cents: total, vat_cents: vatTotal, fee_cents: feeTotal, missing_receipts: missing };
 }
+
+// ---------- cutoff ----------
+
+export type CardCutoff = { start: string }; // first day booked in this system, YYYY-MM-DD
+
+const monthOf = (d: string) => d.slice(0, 7);
+
+export function lastDayOfMonth(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${month}-${String(d).padStart(2, "0")}`;
+}
+
+/**
+ * The month a card line is booked in: the month of the purchase. Purchases
+ * before the cutoff start belong to the start month (the earlier months were
+ * booked elsewhere), and a purchase whose month is already closed goes to
+ * the statement's month — never into a closed month.
+ */
+export function bookingMonth(txnDate: string, statementDate: string, cutoff: CardCutoff, closed: Set<string>): string {
+  const start = monthOf(cutoff.start);
+  let m = txnDate < cutoff.start ? start : monthOf(txnDate);
+  if (closed.has(m)) m = monthOf(statementDate);
+  return m;
+}
+
+/** The date of a month's entry: its last day, or the statement date if earlier. */
+export function entryDateFor(month: string, statementDate: string): string {
+  const last = lastDayOfMonth(month);
+  return last < statementDate ? last : statementDate;
+}
+
+export function splitByMonth<T extends { txn_date: string }>(
+  lines: T[],
+  statementDate: string,
+  cutoff: CardCutoff,
+  closed: Set<string> = new Set()
+): { month: string; entry_date: string; lines: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const l of lines) {
+    const m = bookingMonth(l.txn_date, statementDate, cutoff, closed);
+    groups.set(m, [...(groups.get(m) ?? []), l]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, ls]) => ({ month, entry_date: entryDateFor(month, statementDate), lines: ls }));
+}
+
+// ---------- AbaNinja slip ----------
+
+export type SlipRow = {
+  account_number: string;
+  vat_code: string | null;
+  net_cents: number; // signed: debit positive
+  vat_cents: number;
+  gross_cents: number;
+  lines: number;
+};
+
+/**
+ * The entry summed by account and VAT code, to key into AbaNinja in a few
+ * lines instead of one per card charge. The input VAT of each charge is kept
+ * with its expense account, so the slip shows net, VAT and gross per account
+ * and rate; the card liability is one credit line.
+ */
+export function abaNinjaSlip(
+  lines: { account_number: string; debit_cents: number; credit_cents: number; vat_code?: string | null; description: string }[],
+  acc: Pick<CardAccounts, "input_vat">
+): SlipRow[] {
+  const expenseAccountByDesc = new Map<string, string>();
+  for (const l of lines) if (l.account_number !== acc.input_vat) expenseAccountByDesc.set(l.description, l.account_number);
+
+  const rows = new Map<string, SlipRow>();
+  const row = (account: string, code: string | null) => {
+    const k = `${account}|${code ?? ""}`;
+    let r = rows.get(k);
+    if (!r) rows.set(k, (r = { account_number: account, vat_code: code, net_cents: 0, vat_cents: 0, gross_cents: 0, lines: 0 }));
+    return r;
+  };
+  for (const l of lines) {
+    const signed = l.debit_cents - l.credit_cents;
+    const code = l.vat_code ?? null;
+    if (l.account_number === acc.input_vat) {
+      const desc = l.description.replace(/^Input VAT · /, "");
+      const r = row(expenseAccountByDesc.get(desc) ?? acc.input_vat, code);
+      r.vat_cents += signed;
+      r.gross_cents += signed;
+    } else {
+      const r = row(l.account_number, code);
+      r.net_cents += signed;
+      r.gross_cents += signed;
+      r.lines++;
+    }
+  }
+  return [...rows.values()]
+    .filter((r) => r.gross_cents !== 0)
+    .sort((a, b) => {
+      const da = a.gross_cents > 0 ? 0 : 1;
+      const db = b.gross_cents > 0 ? 0 : 1;
+      return da - db || a.account_number.localeCompare(b.account_number) || (a.vat_code ?? "").localeCompare(b.vat_code ?? "");
+    });
+}
