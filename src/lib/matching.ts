@@ -13,6 +13,8 @@ export type ExtractedReceipt = {
   currency: string | null;
   vat_rate: number | null;
   vat_cents: number | null;
+  /** The receipt's VAT table, one row per rate (Migros: 2.6% food, 8.1% the rest). */
+  vat_lines?: { rate: number; vat_cents: number; gross_cents: number | null }[];
   card_last4: string | null;
   doc_type: "receipt" | "invoice" | "other" | null;
   confidence: number | null; // 0..1, the model's own read confidence

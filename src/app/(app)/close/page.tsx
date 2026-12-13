@@ -4,6 +4,9 @@ import { CloseClient } from "./close-client";
 import { loadCardEntries } from "@/lib/card-entries";
 import { lastDayOfMonth } from "@/lib/card-statement";
 
+// server actions on this page can read receipts again (VAT tables): allow the time
+export const maxDuration = 300;
+
 export default async function ClosePage({
   searchParams,
 }: {

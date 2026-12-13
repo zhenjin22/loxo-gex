@@ -152,6 +152,7 @@ export type BookableLine = {
   receipt_vat_cents: number | null; // from the matched receipt
   receipt_currency: string | null;
   receipt_vat_rate: number | null;
+  receipt_vat_lines?: { rate: number; vat_cents: number; gross_cents: number | null }[] | null;
 };
 
 export type EntryLine = {
@@ -194,6 +195,27 @@ function side(account: string, signed: number, description: string, extra: Parti
   };
 }
 
+/**
+ * The VAT of a charge split by the rates of its receipt, signed like the
+ * charge. Used only when the receipt's VAT table adds up to the VAT claimed
+ * and its taxed amounts fit inside the charge; otherwise no split.
+ */
+export function vatParts(l: BookableLine, signedVat: number): { rate: number; vat: number; gross: number }[] {
+  const rows = (l.receipt_vat_lines ?? []).filter((r) => r.rate > 0 && r.vat_cents > 0);
+  if (rows.length < 2) return [];
+  const sign = signedVat < 0 ? -1 : 1;
+  const sum = rows.reduce((s, r) => s + r.vat_cents, 0);
+  if (Math.abs(sum - Math.abs(signedVat)) > 1) return [];
+  const parts = rows.map((r) => ({
+    rate: r.rate,
+    vat: r.vat_cents * sign,
+    gross: (r.gross_cents ?? Math.round((r.vat_cents * (100 + r.rate)) / r.rate)) * sign,
+  }));
+  const taxed = Math.abs(parts.reduce((s, p) => s + p.gross, 0));
+  if (taxed > Math.abs(l.amount_cents - l.fee_cents) + 5) return [];
+  return parts;
+}
+
 export function buildCardEntry(
   lines: BookableLine[],
   acc: CardAccounts,
@@ -216,13 +238,34 @@ export function buildCardEntry(
     const net = l.amount_cents - l.fee_cents - vat;
     const who = l.holder ? ` · ${l.holder}` : "";
     const desc = `${l.txn_date} ${l.description}${who}`.slice(0, 200);
-    const vatCode = vat !== 0 ? `IP ${l.receipt_vat_rate ?? "?"}%` : null;
-    const e = side(l.account_number || acc.default, net, desc, {
+    const account = l.account_number || acc.default;
+    const fc = {
       currency: l.orig_currency,
       fc_amount_cents: l.orig_currency ? l.orig_amount_cents : null,
       fx_rate: l.orig_currency ? l.fx_rate : null,
-      vat_code: vatCode,
-    });
+    };
+    const parts = vat !== 0 ? vatParts(l, vat) : [];
+    if (parts.length > 1) {
+      // one booking per VAT rate of the receipt, so each carries its own code;
+      // what the receipt taxes at no rate (deposit, rounding) stays without code
+      let rest = l.amount_cents - l.fee_cents - parts.reduce((s, p) => s + p.gross, 0);
+      parts.forEach((p, i) => {
+        const code = `IP ${p.rate}%`;
+        // a few centimes of rounding go with the last rate rather than on a line of their own
+        const extra = i === parts.length - 1 && Math.abs(rest) <= 5 ? rest : 0;
+        const e = side(account, p.gross - p.vat + extra, desc, { ...fc, vat_code: code });
+        if (e) out.push(e);
+        const v = side(acc.input_vat, p.vat, `Input VAT · ${desc}`.slice(0, 200), { vat_code: code });
+        if (v) out.push(v);
+        if (extra) rest = 0;
+      });
+      const r = side(account, rest, desc);
+      if (r) out.push(r);
+      continue;
+    }
+    const rate = l.receipt_vat_rate ?? (l.receipt_vat_lines?.length === 1 ? l.receipt_vat_lines[0].rate : null);
+    const vatCode = vat !== 0 ? `IP ${rate ?? "?"}%` : null;
+    const e = side(account, net, desc, { ...fc, vat_code: vatCode });
     if (e) out.push(e);
     const v = side(acc.input_vat, vat, `Input VAT · ${desc}`.slice(0, 200), { vat_code: vatCode });
     if (v) out.push(v);

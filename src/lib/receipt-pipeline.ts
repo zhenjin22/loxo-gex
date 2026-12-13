@@ -338,3 +338,41 @@ export async function rematchOutstanding(supabase: SupabaseClient, userId: strin
   }
   return { matched, considered: list.length };
 }
+
+/**
+ * Read a matched receipt again for its VAT table only (rates and amounts),
+ * keeping its match and everything else as it is. Used when a receipt shows
+ * VAT at several rates but was read before the reader kept the table.
+ */
+export async function refreshReceiptVat(supabase: SupabaseClient, receiptId: string): Promise<boolean> {
+  const { data: receipt } = await supabase
+    .from("receipt_uploads")
+    .select("id, file_path, mime_type, original_filename, extracted")
+    .eq("id", receiptId)
+    .maybeSingle();
+  if (!receipt) return false;
+  const { data: blob } = await supabase.storage.from("receipts").download(receipt.file_path);
+  if (!blob) return false;
+  const result = await extractReceipt({
+    bytes: Buffer.from(await blob.arrayBuffer()),
+    mimeType: receipt.mime_type ?? blob.type,
+    filename: receipt.original_filename,
+    expenseTypeNames: [],
+  });
+  if (!result.ok || !result.data.vat_lines?.length) return false;
+  const old = (receipt.extracted ?? {}) as ExtractedReceipt;
+  // only take the table if it agrees with the VAT total read the first time
+  const sum = result.data.vat_lines.reduce((s, v) => s + v.vat_cents, 0);
+  if (old.vat_cents != null && Math.abs(sum - old.vat_cents) > 1) return false;
+  const { error } = await supabase
+    .from("receipt_uploads")
+    .update({
+      extracted: {
+        ...old,
+        vat_lines: result.data.vat_lines,
+        vat_rate: old.vat_rate ?? (result.data.vat_lines.length === 1 ? result.data.vat_lines[0].rate : null),
+      },
+    })
+    .eq("id", receiptId);
+  return !error;
+}

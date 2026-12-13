@@ -12,6 +12,9 @@ import { StatementActions, AccountPicker } from "./actions-client";
 import { loadCardEntries } from "@/lib/card-entries";
 import { CardEntrySlip } from "@/components/card-entry-slip";
 
+// server actions on this page can read receipts again (VAT tables): allow the time
+export const maxDuration = 300;
+
 export default async function StatementPdfDetail({ params }: { params: { id: string } }) {
   const supabase = createClient();
   const {

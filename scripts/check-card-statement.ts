@@ -167,3 +167,27 @@ const oct = splitByMonth([{ txn_date: "2026-09-22" }, { txn_date: "2026-10-05" }
 assert.deepEqual(oct.map((g) => [g.month, g.entry_date, g.lines.length]), [["2026-10", "2026-10-23", 2]]);
 
 console.log("card statement checks: all passed");
+
+// ---- mixed VAT rates (Migros: 2.6% food, 8.1% the rest): one booking per rate
+{
+  const migros: BookableLine = {
+    id: "m", txn_date: "2026-10-09", description: "Migros MM Fribourg", holder: "Amin", amount_cents: 16450, fee_cents: 0,
+    orig_currency: null, orig_amount_cents: null, fx_rate: null, country: "CH", account_number: "6500", status: "matched",
+    receipt_vat_cents: 485, receipt_currency: "CHF", receipt_vat_rate: null,
+    receipt_vat_lines: [{ rate: 2.6, vat_cents: 266, gross_cents: 10497 }, { rate: 8.1, vat_cents: 219, gross_cents: 2923 }],
+  };
+  const e = buildCardEntry([migros], { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790" }, "x");
+  const s = abaNinjaSlip(e.lines, { input_vat: "1171" });
+  const r26 = s.find((r) => r.vat_code === "IP 2.6%")!;
+  const r81 = s.find((r) => r.vat_code === "IP 8.1%")!;
+  const free = s.find((r) => r.account_number === "6500" && !r.vat_code)!;
+  assert.deepEqual([r26.vat_cents, r26.gross_cents], [266, 10497]);
+  assert.deepEqual([r81.vat_cents, r81.gross_cents], [219, 2923]);
+  assert.equal(free.gross_cents, 16450 - 10497 - 2923, "untaxed part (e.g. deposit) without code");
+  assert.equal(s.reduce((a, r) => a + r.gross_cents, 0), 0);
+  // VAT table that does not add up: no split, one line
+  const bad = buildCardEntry([{ ...migros, receipt_vat_lines: [{ rate: 2.6, vat_cents: 100, gross_cents: null }, { rate: 8.1, vat_cents: 100, gross_cents: null }] }],
+    { clearing: "2110", input_vat: "1171", fees: "6940", default: "6790" }, "x");
+  assert.equal(bad.lines.filter((l) => l.account_number === "1171").length, 1);
+  console.log("mixed VAT checks: all passed");
+}

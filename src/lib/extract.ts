@@ -23,6 +23,7 @@ const RECEIPT_SCHEMA = {
     "currency",
     "vat_rate",
     "vat_cents",
+    "vat_lines",
     "card_last4",
     "doc_type",
     "expense_type_name",
@@ -37,7 +38,25 @@ const RECEIPT_SCHEMA = {
     },
     currency: { ...nullable("string"), description: "ISO 4217 code, e.g. CHF, EUR, USD" },
     vat_rate: { ...nullable("number"), description: "VAT percentage, e.g. 8.1, 2.6, 3.8, 0" },
-    vat_cents: { ...nullable("integer"), description: "VAT amount in minor units" },
+    vat_cents: { ...nullable("integer"), description: "Total VAT amount in minor units (all rates together)" },
+    vat_lines: {
+      type: "array",
+      description:
+        "The receipt's VAT table: one row per VAT rate printed (e.g. 2.6% and 8.1% on a supermarket receipt). Empty if no VAT is shown.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["rate", "vat_cents", "gross_cents"],
+        properties: {
+          rate: { type: "number", description: "VAT percentage of this row, e.g. 2.6 or 8.1" },
+          vat_cents: { type: "integer", description: "VAT amount of this row in minor units" },
+          gross_cents: {
+            ...nullable("integer"),
+            description: "Amount including VAT taxed at this rate, in minor units, if printed",
+          },
+        },
+      },
+    },
     card_last4: {
       ...nullable("string"),
       description: "Last 4 digits of the card, only if printed on the document",
@@ -61,6 +80,7 @@ Rules:
 - card_last4 only when the document actually prints card digits; otherwise null.
 - Return null for anything you cannot read confidently. A null is far better than a guess: a wrong amount silently attaches this receipt to the wrong transaction.
 - If the document is not a receipt or invoice at all, set doc_type to "other" and leave the money fields null.
+- VAT: copy the receipt's VAT table into vat_lines, one row per rate. vat_cents is their sum. vat_rate is the rate when there is only one, null when there are several.
 - confidence reflects how sure you are of total_cents and date specifically.`;
 
 export type ExtractionResult =
@@ -156,6 +176,13 @@ export async function extractReceipt(input: {
         currency: raw.currency ? String(raw.currency).toUpperCase().slice(0, 3) : null,
         vat_rate: raw.vat_rate ?? null,
         vat_cents: normalizeCents(raw.vat_cents),
+        vat_lines: (Array.isArray((raw as any).vat_lines) ? (raw as any).vat_lines : [])
+          .map((v: any) => ({
+            rate: Number(v.rate),
+            vat_cents: normalizeCents(v.vat_cents) ?? 0,
+            gross_cents: normalizeCents(v.gross_cents),
+          }))
+          .filter((v: any) => v.rate > 0 && v.vat_cents !== 0),
         card_last4: raw.card_last4 ? String(raw.card_last4).replace(/\D/g, "").slice(-4) : null,
         doc_type: raw.doc_type ?? null,
         confidence: raw.confidence ?? null,

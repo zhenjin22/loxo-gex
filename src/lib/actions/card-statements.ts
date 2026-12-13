@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireUser, isFinance } from "@/lib/supabase/server";
-import { rematchOutstanding } from "@/lib/receipt-pipeline";
+import { rematchOutstanding, refreshReceiptVat } from "@/lib/receipt-pipeline";
 import {
   cents,
   chooseAccount,
@@ -365,13 +365,28 @@ export async function prepareCardEntriesWith(supabase: Supa, id: string): Promis
   if (!imp) throw new Error("Statement not found");
   if (imp.status !== "imported") throw new Error("Import the statement lines first");
 
-  const { data: lines } = await supabase
-    .from("statement_lines")
-    .select(
-      "id, txn_date, description, amount_cents, fee_cents, orig_currency, orig_amount_cents, fx_rate, country, account_number, status, vat_rate, journal_entry_id, journal_entry:journal_entries(status), spender:profiles!statement_lines_spender_id_fkey(full_name), statement:statements!inner(import_id), receipts:receipt_uploads(extracted)"
-    )
-    .eq("statement.import_id", id);
+  const loadLines = () =>
+    supabase
+      .from("statement_lines")
+      .select(
+        "id, txn_date, description, amount_cents, fee_cents, orig_currency, orig_amount_cents, fx_rate, country, account_number, status, vat_rate, journal_entry_id, journal_entry:journal_entries(status), spender:profiles!statement_lines_spender_id_fkey(full_name), statement:statements!inner(import_id), receipts:receipt_uploads(id, extracted)"
+      )
+      .eq("statement.import_id", id);
+  let { data: lines } = await loadLines();
   if (!lines?.length) throw new Error("No lines on this statement");
+
+  // Receipts with VAT at several rates read before the reader kept the VAT
+  // table: read them again, so each rate gets its own code. Unbooked lines only.
+  const toRefresh = lines
+    .filter((l: any) => l.status === "matched" && (!l.journal_entry_id || l.journal_entry?.status === "draft"))
+    .map((l: any) => l.receipts?.[0])
+    .filter((r: any) => r && r.extracted?.vat_cents > 0 && r.extracted?.vat_rate == null && !r.extracted?.vat_lines?.length)
+    .slice(0, 10);
+  if (toRefresh.length) {
+    await Promise.all(toRefresh.map((r: any) => refreshReceiptVat(supabase as any, r.id).catch(() => false)));
+    ({ data: lines } = await loadLines());
+    if (!lines?.length) throw new Error("No lines on this statement");
+  }
 
   // charges in a posted (or reversed) entry are booked; the rest is (re)built
   const open = lines.filter((l: any) => !l.journal_entry_id || l.journal_entry?.status === "draft");
@@ -402,6 +417,7 @@ export async function prepareCardEntriesWith(supabase: Supa, id: string): Promis
       receipt_vat_cents: vat,
       receipt_currency: r?.currency ?? "CHF",
       receipt_vat_rate: rate,
+      receipt_vat_lines: r?.vat_lines ?? null,
       journal_entry_id: l.journal_entry_id,
     };
   };
